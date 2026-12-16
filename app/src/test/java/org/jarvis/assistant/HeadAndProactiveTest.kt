@@ -96,6 +96,15 @@ class HeadAndProactiveTest {
         assertEquals(18, passed.get(Calendar.DAY_OF_MONTH))
     }
 
+    @Test fun remindersAtTheSameMinuteComeTogether() {
+        val now = Calendar.getInstance().apply { set(2026, 10, 17, 9, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+        val list = ProactivePlan.parseReminders("20:00=الدواء\n12:00=الغدا\n12:00=دواء السكر")
+        val (at, what) = ProactivePlan.next(list, now)!!
+        assertEquals(ProactivePlan.nextAt(now, 12, 0), at)
+        assertEquals("الغدا، دواء السكر", what)
+        assertNull(ProactivePlan.next(emptyList(), now))
+    }
+
     @Test fun importantPeople() {
         val people = listOf("أمي", "أحمد علي")
         assertTrue(ProactivePlan.isImportant("أمي ❤", people))

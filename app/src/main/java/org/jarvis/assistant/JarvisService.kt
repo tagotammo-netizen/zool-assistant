@@ -222,7 +222,7 @@ class JarvisService : AccessibilityService() {
         markActive(force = true)
         applyCareSettings()
         // work in the background: start listening by itself, without opening the app
-        if (prefs.getBoolean("auto_listen", false)) main.postDelayed({ if (!listening) startListening(false) }, 1500)
+        if (prefs.getBoolean("auto_listen", false)) listenAgainIn(1500)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -334,13 +334,26 @@ class JarvisService : AccessibilityService() {
     fun stopListening(byUser: Boolean = true) {
         if (byUser) prefs.edit().putBoolean("auto_listen", false).apply()
         listening = false
-        main.removeCallbacksAndMessages(null)
+        // only what belongs to listening stops: the sleep timer, plans, the fall check, the stop button and the rest
+        // keep their own timers (they all died here before, so "نوّمني" never ended and reminders went quiet)
+        main.removeCallbacks(resumeTask)
+        main.removeCallbacks(gateTimeout)
+        main.removeCallbacks(relisten)
+        main.removeCallbacks(readAdvance)
         whisper.cancel()
         cancelRecognition()
         ear?.stop()
         updateForeground(false)
         paintBubble(false)
         log("توقف الاستماع.")
+    }
+
+    /** Listening comes back by itself after a pause (the microphone test, learning the voice...); stopping cancels it. */
+    private val relisten = Runnable { if (!listening && !ecoPaused) startListening(false) }
+
+    private fun listenAgainIn(ms: Long) {
+        main.removeCallbacks(relisten)
+        main.postDelayed(relisten, ms)
     }
 
     /** Keep the foreground notification with the right types: microphone while listening, camera while the head pointer runs. */
@@ -730,7 +743,7 @@ class JarvisService : AccessibilityService() {
                         playBack(best.third, SpeechGate.gainFor(best.second.second))
                     }
                     ear?.stop(); ear = null; silencedTries = 0
-                    if (wasListening) main.postDelayed({ startListening(false) }, 4_000)
+                    if (wasListening) listenAgainIn(4_000)
                 }
             }.start()
         }
@@ -1214,7 +1227,7 @@ class JarvisService : AccessibilityService() {
                     else -> { voiceprint.save(avg); respond(t("عرفت صوتك. هسع بنفذ أوامرك إنت بس، إلا الطوارئ من أي زول.",
                         "I know your voice now; only you can give commands (anyone for emergencies).")) }
                 }
-                if (wasListening) main.postDelayed({ startListening(false) }, 3_000)
+                if (wasListening) listenAgainIn(3_000)
             }
         }.start()
         return ""
@@ -1405,8 +1418,7 @@ class JarvisService : AccessibilityService() {
 
     private fun whisperListen() {
         if (whisper.running) { resume(300); return }              // the previous round is still finishing
-        val lang = if (prefs.getString("lang", "ar-SA") == "ar-SA") "ar" else "en"
-        whisper.listen(lang,
+        whisper.listen(listenLang(),
             onText = { text ->
                 lastActivity = SystemClock.elapsedRealtime()
                 errors = 0
@@ -2551,10 +2563,10 @@ class JarvisService : AccessibilityService() {
         if (agentOn) add("المساعد")
     }
 
-    /** Every feature stops and every screen of Zol's over the phone goes away; listening stays as it was. */
     /** After a press the button stays away a moment, whatever happens. */
     private var stopButtonQuietUntil = 0L
 
+    /** Every feature stops and every screen of Zol's over the phone goes away; listening stays as it was. */
     fun stopEverything(): String {
         val was = running()
         // each one on its own: one that fails must not keep the others (or the button) going
@@ -6105,7 +6117,7 @@ class JarvisService : AccessibilityService() {
             val w = area.width() / 3f
             val h = area.height() / 4f
             canvas.drawRect(l, t, l + area.width(), t + area.height(), shade)
-            for (i in 0..3) canvas.drawLine(l, t + i * h, l + area.width(), t + i * h, line)
+            for (i in 0..4) canvas.drawLine(l, t + i * h, l + area.width(), t + i * h, line)     // 4 rows: 5 lines
             for (i in 0..3) canvas.drawLine(l + i * w, t, l + i * w, t + area.height(), line)
             for (n in 1..12) {
                 val col = (n - 1) % 3

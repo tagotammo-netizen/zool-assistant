@@ -50,6 +50,16 @@ object ProactivePlan {
         return c.timeInMillis
     }
 
+    /**
+     * The next reminder: when and what. Reminders set for the same minute come together in one ("الدواء، الأكل"):
+     * one alarm serves them all, and before only the first of them was ever said.
+     */
+    fun next(list: List<Reminder>, now: Long): Pair<Long, String>? {
+        val timed = list.map { nextAt(now, it.hour, it.minute) to it.text }
+        val at = timed.minOfOrNull { it.first } ?: return null
+        return at to timed.filter { it.first == at }.map { it.second }.distinct().joinToString("، ")
+    }
+
     /** Is this notification title one of the people the person marked as important? */
     fun isImportant(title: String, people: List<String>): Boolean {
         val t = Commands.normalize(title).replace(" ", "")
@@ -186,11 +196,8 @@ class ProactiveReceiver : BroadcastReceiver() {
             am.cancel(pi0)
             if (!prefs.getBoolean("pro_on", false)) return
             val now = System.currentTimeMillis()
-            var best: Triple<Long, String, String>? = null
-            for (r in ProactivePlan.parseReminders(prefs.getString("pro_reminders", "").orEmpty())) {
-                val at = ProactivePlan.nextAt(now, r.hour, r.minute)
-                if (best == null || at < best.first) best = Triple(at, "remind", r.text)
-            }
+            var best: Triple<Long, String, String>? = ProactivePlan.next(ProactivePlan.parseReminders(
+                prefs.getString("pro_reminders", "").orEmpty()), now)?.let { Triple(it.first, "remind", it.second) }
             val bed = ProactivePlan.parseTime(prefs.getString("pro_bedtime", "").orEmpty().ifBlank { "-" })
             if (bed != null) {
                 val at = ProactivePlan.nextAt(now, bed.first, bed.second)

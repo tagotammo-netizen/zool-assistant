@@ -83,16 +83,16 @@ class UpdateManager(private val activity: Activity) {
             var error: String? = null
             val ok = try {
                 var url = URL(r.apk)
-                var con = url.openConnection() as HttpURLConnection
+                fun open(u: URL) = (u.openConnection() as HttpURLConnection).apply { connectTimeout = 15_000; readTimeout = 60_000 }
+                var con = open(url)
                 var hops = 0
-                // GitHub sends the file from another address
+                // GitHub sends the file from another address (the time limits are set before connecting: a weak
+                // network could otherwise keep the download waiting for ever)
                 while (con.responseCode in 300..399 && hops++ < 5) {
-                    url = URL(con.getHeaderField("Location"))
+                    url = URL(url, con.getHeaderField("Location"))
                     con.disconnect()
-                    con = url.openConnection() as HttpURLConnection
+                    con = open(url)
                 }
-                con.connectTimeout = 15_000
-                con.readTimeout = 60_000
                 if (con.responseCode !in 200..299) { error = "الخادم رد بـ ${con.responseCode}"; false } else {
                     job.total = con.contentLengthLong.coerceAtLeast(0)
                     con.inputStream.use { input -> part.outputStream().use { out -> copy(input, out, job) } }

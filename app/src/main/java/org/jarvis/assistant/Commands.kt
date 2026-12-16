@@ -109,10 +109,10 @@ sealed class Cmd {
     data class QuranCtl(val what: String) : Cmd()                // stop, resume, next, prev
     data class Azkar(val kind: String?) : Cmd()                  // morning, evening, sleep; null: by the time of day
     object Qibla : Cmd()
-    data class HeadKeyboard(val show: Boolean) : Cmd()
+    data class HeadKeyboard(val show: Boolean) : Cmd()       // the keyboard typed with the head pointer
     data class QuranDownload(val surahs: List<Int>, val reciter: String?) : Cmd()   // keep on the phone for no internet
-    data class Board(val show: Boolean) : Cmd()
-    object CheckUpdate : Cmd()                  // the talking board           // the keyboard typed with the head pointer
+    data class Board(val show: Boolean) : Cmd()              // the talking board
+    object CheckUpdate : Cmd()                               // look for a newer Zol
     object Train : Cmd()                                     // "دربني": voice training of the person's own dialect
     data class Teach(val phrase: String, val meaning: String) : Cmd()   // "لما اقول X يعني Y"
     object Hush : Cmd()                                      // "اسكت": stop talking / reading
@@ -121,13 +121,13 @@ sealed class Cmd {
     object StopListening : Cmd()
 }
 
-/** Keyword command parser: Arabic, Sudanese dialect and English. No model, works offline, instant. */
 /** The assistant's name. Package and class names keep the old "jarvis" so existing installs update in place. */
 object Brand {
     const val NAME = "زول"
     const val NAME_EN = "Zol"
 }
 
+/** Keyword command parser: Arabic, Sudanese dialect and English. No model, works offline, instant. */
 object Commands {
     private val WAKE = setOf("جوني", "جونى", "جونيي", "جوني", "جونيه", "جون", "جني", "جوناي", "جونيا", "johnny", "jonny", "johnie", "joni", "jony", "johny", "جارفيس", "جارفس", "جرفيس", "جارفيز", "جافيس", "جارفز", "jarvis")
     /** Ways the recogniser writes "زول". */
@@ -255,7 +255,6 @@ object Commands {
         "shut up", "be quiet", "stop talking", "quiet")
     private val SPEAKER_OFF = setOf("طفي المكبر", "اطفي المكبر", "اغلق المكبر", "اقفل المكبر", "قفل المكبر", "speaker off")
 
-    /** Whole sentences the person taught the app ("جملة=الأمر القياسي"). Set by the service. */
     /** Ready-made routines: one phrase runs a chain. The person can write their own in settings. */
     private val DEFAULT_ROUTINES by lazy { mapOf(
         "صباح الخير" to "كم الساعه ثم التاريخ ثم البطاريه ثم اقرا الاشعارات",
@@ -263,6 +262,7 @@ object Commands {
         "good morning" to "what time ثم date ثم battery ثم read notifications",
     ).mapKeys { normalize(it.key).trim() } }
 
+    /** Whole sentences the person taught the app ("جملة=الأمر القياسي"). Set by the service. */
     @Volatile var userPhrases: Map<String, String> = emptyMap()
 
     fun parsePhrases(text: String): Map<String, String> =
@@ -322,7 +322,7 @@ object Commands {
         listOf("صور لي", "شيل صوره", "اشيل صوره", "خد صوره", "اخد صوره", "ارفع صوره", "صورنا") to Cmd.Photo(3),
         listOf("نقص الصوت", "قلل الصوت شويه", "صغر الصوت", "الصوت عالي") to Cmd.Volume(false),
         listOf("كبر الصوت", "الصوت واطي", "ما سامع") to Cmd.Volume(true),
-        listOf("الغنيه الجايه", "الاغنيه الجايه", "الغنيه الجاية", "الفيديو الجاي") to Cmd.Media("next"),
+        listOf("الغنيه الجايه", "الاغنيه الجايه", "الفيديو الجاي") to Cmd.Media("next"),
         listOf("الغنيه الفاتت", "الاغنيه الفاتت", "الفيديو الفات") to Cmd.Media("prev"),
         listOf("شغل الغنا", "شغل الاغاني", "شغل اغنيه", "شغل الموسيقي", "كمل الغنيه", "واصل الغنيه") to Cmd.Media("playpause"),
         listOf("يوم شنو", "الليله يوم", "نحن في ياتو يوم", "اليوم ياتو يوم", "الشهر كم", "التاريخ الليله") to Cmd.Today,
@@ -573,7 +573,6 @@ object Commands {
 
     fun isEmergency(text: String) = has(normalize(text), *EMERGENCY.toTypedArray())
 
-    /** Returns the command part if the wake word was said ("" if only the wake word), else null. */
     /** The wake word opens the sentence ("زول …", "يا زول …"): a stricter test, while the phone plays sound. */
     fun wakeAtStart(text: String): Boolean {
         val w = words(text)
@@ -584,6 +583,7 @@ object Commands {
             (start + 1 < w.size && normalize(w[start] + w[start + 1]).let { it in WAKE || it in chosenWake })
     }
 
+    /** Returns the command part if the wake word was said ("" if only the wake word), else null. */
     fun stripWake(text: String): String? {
         val w = words(text)
         // a chosen everyday word like "زول" wakes only at the start ("زول افتح…", "يا زول افتح…") or at the end,
@@ -693,7 +693,6 @@ object Commands {
         return if (hadWant || known) Cmd.OpenApp(name) else null
     }
 
-    /** "لما اقول جيب الواتس يعني افتح الواتساب": the person teaches a sentence by voice. */
     /** The names of the routines the person taught by showing; saying one runs it. */
     @Volatile var macroNames: Set<String> = emptySet()
 
@@ -764,6 +763,7 @@ object Commands {
         return if (q.isEmpty()) null else Cmd.PlayVideo(q)
     }
 
+    /** "لما اقول جيب الواتس يعني افتح الواتساب": the person teaches a sentence by voice. */
     fun teachOf(text: String): Cmd.Teach? {
         val w = words(text)
         val lead = rest(w, "لما اقول", "لما قلت", "لو قلت", "اذا قلت", "متين ما اقول", "كل ما اقول", "when i say", "if i say") ?: return null
@@ -950,7 +950,7 @@ object Commands {
         }
         val quranWord = has(t, "القران", "قران", "التلاوه", "تلاوه", "السوره", "quran")
         if (quranWord && has(t, "وقف", "اوقف", "اقفل", "قفل", "اسكت", "طفي", "بطل", "stop")) return Cmd.QuranCtl("stop")
-        if (has(t, "السوره الجايه", "السوره البعدها", "السوره التاليه", "السوره البعدها", "next surah")) return Cmd.QuranCtl("next")
+        if (has(t, "السوره الجايه", "السوره البعدها", "السوره التاليه", "next surah")) return Cmd.QuranCtl("next")
         if (has(t, "السوره القبلها", "السوره السابقه", "السوره الفاتت", "previous surah")) return Cmd.QuranCtl("prev")
         if (quranWord && has(t, "كمل", "واصل", "رجع", "ارجع", "resume", "continue")) return Cmd.QuranCtl("resume")
         val surahs = Quran.surahsIn(t)
@@ -978,7 +978,7 @@ object Commands {
             "بيأذن", "بياذن", "يأذن", "ياذن", "حيأذن", "الاذان", "اذان", "when", "time")
         val p = PrayerTimes.prayerOf(t)
         if (p != null && (asking || words(t).size <= 2)) return Cmd.PrayerTime(p.name)
-        if (has(t, "الصلاه الجايه", "الصلاه الجاية", "الصلاه القادمه", "الاذان الجاي", "متين الاذان", "متي الاذان",
+        if (has(t, "الصلاه الجايه", "الصلاه القادمه", "الاذان الجاي", "متين الاذان", "متي الاذان",
                 "الصلاه الياتها", "next prayer")) return Cmd.PrayerTime(null)
         return null
     }

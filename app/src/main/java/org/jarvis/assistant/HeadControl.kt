@@ -184,7 +184,9 @@ class HeadControl(
         val det = detector
         if (media == null || det == null || !running) { proxy.close(); return }
         val image = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
-        det.process(image)
+        // the detector can be closed by [stop] between the check above and here: the frame is still given back
+        val task = try { det.process(image) } catch (_: Exception) { proxy.close(); return }
+        task
             .addOnSuccessListener { faces ->
                 val face = faces.maxByOrNull { it.boundingBox.width() }
                 eyes?.let { e -> main.post { e(face?.leftEyeOpenProbability, face?.rightEyeOpenProbability) } }

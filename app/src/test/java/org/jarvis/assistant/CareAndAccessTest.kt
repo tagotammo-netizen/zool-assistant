@@ -157,9 +157,11 @@ class CareAndAccessTest {
     @Test fun reportKeepsPrivateThingsOut() {
         val text = Report.build(Report.Input("1.2", "TECNO KG5", "13", listOf("خدمة زول" to "تعمل"), 2, "java.lang.Boom\n at x",
             listOf("اتصل بـ 0912345678", "موقعي https://maps.google.com/?q=15,32"),
-            mapOf("engine" to "google", "ai_key" to "SECRET", "emergency_number" to "0912", "remote_topic" to "zol-abc")))
+            mapOf("engine" to "google", "ai_key" to "SECRET", "emergency_number" to "0912", "remote_topic" to "zol-abc",
+                "pro_people" to "فاطمة", "aliases" to "امي=فاطمة", "tv_lg_key" to "LGKEY", "pro_reminders" to "08:00=دواء الضغط")))
         assertTrue(text.contains("TECNO KG5") && text.contains("java.lang.Boom") && text.contains("engine=google"))
         assertTrue(text.contains("وقف فجأة اليوم: 2"))
         assertFalse(text.contains("SECRET") || text.contains("0912") || text.contains("zol-abc") || text.contains("maps.google"))
+        assertFalse(text.contains("فاطمة") || text.contains("LGKEY") || text.contains("دواء الضغط"))
     }
 }

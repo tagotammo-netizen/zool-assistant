@@ -1,19 +1,15 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+   What Android 12+ backs up. Settings and the person's recordings are kept; left out:
+   the voiceprint model (28 MB, downloaded again when needed: a backup over 25 MB is not made at all)
+   and the message memory (lifelog), which Zol promises never leaves the phone.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="file" path="voiceprint/" />
+        <exclude domain="file" path="lifelog.txt" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="voiceprint/" />
     </device-transfer>
-    -->
 </data-extraction-rules>

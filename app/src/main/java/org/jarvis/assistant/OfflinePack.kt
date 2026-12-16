@@ -119,6 +119,11 @@ object OfflinePack {
                 break
             }
             val code = con.responseCode
+            if (code == 416 && part.length() > 0) {          // the piece kept from before is already the whole file (or spoilt)
+                con.disconnect()
+                part.delete()
+                return fetch(address, target, job)
+            }
             if (code !in 200..299) { con.disconnect(); return "الخادم رد بـ $code" }
             val resumed = code == 206
             if (!resumed) part.delete()

@@ -67,6 +67,8 @@ class MainActivity : AppCompatActivity() {
     private var pulsing = false
     private var loading = false                 // settings are being put on screen: do not treat that as the person changing them
     private val prefs get() = getSharedPreferences("jarvis", MODE_PRIVATE)
+    /** Only the last crash is on screen: none of the home screen's views exist, so nothing else may touch them. */
+    private var crashScreen = false
 
     /** Text settings: the field that edits each one, and the key it is saved under. */
     private val textSettings = listOf(
@@ -124,7 +126,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        prefs.getString("last_crash", null)?.let { showCrash(it); return }
+        prefs.getString("last_crash", null)?.let { crashScreen = true; showCrash(it); return }
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         setContentView(R.layout.activity_main)
         downloads = DownloadUi.Panel(this).also { it.attach() }
@@ -196,6 +198,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (crashScreen) return
         if (!importShared(intent)) openFromFeatures(intent)
     }
 
@@ -898,6 +901,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (crashScreen) return                          // (before, this crashed again and the app never opened)
         JarvisService.onLog = { refresh() }
         loading = true                                   // a spoken "أخفِ الزر" may have changed it while we were away
         findViewById<MaterialSwitch>(R.id.switchBubble).isChecked = prefs.getBoolean("bubble", true)
@@ -911,12 +915,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (crashScreen) { super.onDestroy(); return }
         downloads?.detach()
         downloads = null
         super.onDestroy()
     }
 
     override fun onStop() {
+        if (crashScreen) { super.onStop(); return }
         stopRecording(keep = false)
         player?.release()
         player = null
@@ -924,6 +930,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        if (crashScreen) { super.onPause(); return }
         JarvisService.onLog = null
         pulsing = false
         micRing.animate().cancel()

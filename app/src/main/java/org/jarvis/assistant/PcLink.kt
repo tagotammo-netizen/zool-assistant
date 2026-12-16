@@ -8,7 +8,6 @@ import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
-import android.os.Build
 import java.util.concurrent.Executors
 
 /**
@@ -16,7 +15,9 @@ import java.util.concurrent.Executors
  * Bluetooth mouse and keyboard, so nothing is installed on it. Zol moves the mouse with the head and types what
  * is said. The report layout and key codes are in [Hid], kept apart so they can be tested.
  */
-@SuppressLint("MissingPermission")    // the service checks Bluetooth permission before starting it
+// the service checks Bluetooth permission before starting it, and makes this only on Android 9+ (JarvisService.startPc),
+// where the Bluetooth HID classes start
+@SuppressLint("MissingPermission", "NewApi")
 class PcLink(private val context: Context, private val onStatus: (String) -> Unit) {
 
     private var hid: BluetoothHidDevice? = null
@@ -60,7 +61,7 @@ class PcLink(private val context: Context, private val onStatus: (String) -> Uni
 
     /** False when this phone cannot be a Bluetooth mouse (old Android, no Bluetooth, or the maker turned it off). */
     fun start(): Boolean {
-        if (Build.VERSION.SDK_INT < 28) return false
+        if (android.os.Build.VERSION.SDK_INT < 28) return false
         val a = adapter ?: return false
         if (!a.isEnabled) { onStatus("bluetooth_off"); return true }
         return a.getProfileProxy(context, object : BluetoothProfile.ServiceListener {

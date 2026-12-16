@@ -43,6 +43,7 @@ class SetupWizard(private val activity: Activity, private val steps: () -> List<
         if (root != null) return
         val list = steps()
         index = list.indexOfFirst { !it.done() }.coerceAtLeast(0)
+        spoken = -1                                  // opened again: the step is read aloud again
         val box = FrameLayout(activity).apply {
             setBackgroundColor(0xFF081222.toInt())
             isClickable = true                       // nothing behind it is pressed by mistake

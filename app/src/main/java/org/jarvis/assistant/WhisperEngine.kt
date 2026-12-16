@@ -31,6 +31,8 @@ class WhisperEngine(private val context: Context) {
     private var loadedLang = ""
 
     @Volatile private var cancelled = false
+    /** [release] was asked while a round was still using the models: it is done when that round ends. */
+    @Volatile private var releaseAfterRound = false
     @Volatile var running = false
         private set
 
@@ -56,7 +58,7 @@ class WhisperEngine(private val context: Context) {
     /** Loads the models (a few seconds the first time). Returns an error text, or null when ready. */
     private fun load(lang: String): String? {
         if (recognizer != null && vad != null && loadedLang == lang) return null
-        release()
+        freeModels()
         val absent = missing()
         if (absent.isNotEmpty()) return "ملفات ناقصة: " + absent.joinToString("، ")
         val enc = pick("encoder.int8.onnx", "encoder.onnx")!!
@@ -89,7 +91,14 @@ class WhisperEngine(private val context: Context) {
         return null
     }
 
+    /** Frees the models. While a round is listening it only cancels it; the models are freed when it ends. */
     fun release() {
+        if (running) { cancelled = true; releaseAfterRound = true; return }
+        freeModels()
+    }
+
+    private fun freeModels() {
+        releaseAfterRound = false
         try { recognizer?.release() } catch (_: Throwable) {}
         try { vad?.release() } catch (_: Throwable) {}
         recognizer = null
@@ -148,6 +157,7 @@ class WhisperEngine(private val context: Context) {
             } finally {
                 try { record?.stop() } catch (_: Throwable) {}
                 try { record?.release() } catch (_: Throwable) {}
+                if (releaseAfterRound) freeModels()
                 running = false
             }
             val result = text

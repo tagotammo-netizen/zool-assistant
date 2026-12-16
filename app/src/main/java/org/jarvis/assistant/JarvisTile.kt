@@ -18,7 +18,7 @@ class JarvisTile : TileService() {
             if (Build.VERSION.SDK_INT >= 34) {
                 startActivityAndCollapse(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
             } else {
-                @Suppress("DEPRECATION") startActivityAndCollapse(open)
+                @Suppress("DEPRECATION") @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated") startActivityAndCollapse(open)
             }
             return
         }
