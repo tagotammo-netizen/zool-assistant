@@ -284,6 +284,7 @@ class JarvisService : AccessibilityService() {
         dog.removeCallbacksAndMessages(null)
         listening = false
         main.removeCallbacksAndMessages(null)
+        agentEnd()
         hideNumbers()
         hideGrid()
         try { unregisterReceiver(ecoReceiver) } catch (_: Exception) {}
@@ -2560,7 +2561,7 @@ class JarvisService : AccessibilityService() {
         if (board?.shown == true) add("لوحة الكلام")
         if (recorder != null) add("التسجيل")
         if (captionListeners.isNotEmpty()) add("الكلام مكتوب")
-        if (agentOn) add("المساعد")
+        if (agentActive()) add("المساعد")
     }
 
     /** After a press the button stays away a moment, whatever happens. */
@@ -2589,8 +2590,7 @@ class JarvisService : AccessibilityService() {
         safely { recorder?.let { r -> try { r.stop() } catch (_: Exception) {}; r.release() } }
         recorder = null
         safely { recordFile?.delete() }
-        safely { if (agentOn) stopAgent(t("وقفت.", "Stopped.")) }
-        agentOn = false; agentGoal = ""
+        safely { agentEnd() }
         pending = null
         safely { tts?.stop() }
         safely { sendBroadcast(Intent(ACTION_CLOSE_SCREENS).setPackage(packageName)) }   // the captions screen and the like
@@ -3560,128 +3560,384 @@ class JarvisService : AccessibilityService() {
     // ---- agent mode: the smart server looks at the screen and takes the next step, again and again, until the goal is done
 
     private var agentOn = false
+    private var agentPaused = false
+    private var agentAsking = false                      // waiting for a yes or no before a step
+    private var agentRun = 0                             // each task has its number: an answer that comes late from an old one is dropped
     private var agentGoal = ""
     private var agentStep = 0
+    private var agentBegan = 0L
+    private var agentFails = 0
+    private var agentTyped = ""
+    private var agentNote = ""
+    private var agentWatch = LoopWatch()
     private val agentDone = ArrayList<String>()
     private var agentNodes: List<AccessibilityNodeInfo> = emptyList()
+    private var agentLabels: List<String> = emptyList()
+    private var agentSteps: MutableList<Macros.Step>? = null    // the same steps as a routine; null when they cannot be one
     private val agentRunnable = Runnable { agentTick() }
 
+    private fun agentActive() = agentOn || agentPaused || agentAsking
+
     private fun startAgent(goal: String): String {
+        // done before and kept: do it again from memory, no internet needed
+        macros().keys.firstOrNull { Commands.normalize(it) == Commands.normalize(goal) }?.let { return runMacro(it) }
         when {
             !aiReady() -> return t("وضع الوكيل يحتاج الذكاء السحابي. أضف المفتاح من الإعدادات.", "Agent mode needs the smart server. Add the key in settings.")
             !prefs.getBoolean("agent_on", false) -> return t("فعّل وضع الوكيل من الإعدادات أولاً.", "Turn agent mode on in settings first.")
             !prefs.getBoolean("ai_screen", false) -> return t("لم تسمح بإرسال نص الشاشة للنموذج. فعّل ذلك من الإعدادات.", "You have not allowed sending screen text to the model.")
+            !online() -> return t("وضع الوكيل يحتاج الإنترنت، والنت قاطع هسي.", "Agent mode needs the internet, and there is none right now.")
         }
+        agentEnd()
         agentOn = true
         agentGoal = goal
         agentStep = 0
+        agentBegan = SystemClock.elapsedRealtime()
+        agentFails = 0
+        agentTyped = ""
+        agentNote = ""
+        agentWatch = LoopWatch()
         agentDone.clear()
+        agentSteps = ArrayList()
         main.postDelayed(agentRunnable, 2500)
-        return t("حاضر، سأنفذ المهمة خطوة خطوة. قل: ${Commands.wakeWord} توقف، للإلغاء.", "On it, step by step. Say: ${Commands.wakeWord} stop, to cancel.")
+        return t("حاضر، سأنفذ المهمة خطوة خطوة. قل: توقف، أو انتظر، في أي وقت.", "On it, step by step. Say stop or wait at any time.")
+    }
+
+    /** The task is over, whatever the reason. */
+    private fun agentEnd() {
+        agentRun++
+        agentOn = false
+        agentPaused = false
+        agentAsking = false
+        agentGoal = ""                                   // done: the stop button must not keep showing it
+        agentNodes = emptyList()
+        main.removeCallbacks(agentRunnable)
+        hidePointer()
     }
 
     private fun stopAgent(message: String) {
-        agentOn = false
-        agentGoal = ""                                   // done: the stop button must not keep showing it
-        main.removeCallbacks(agentRunnable)
+        agentEnd()
         respond(message)
+    }
+
+    /** The task is finished: steps that can be repeated without the model are offered as a routine that needs no internet. */
+    private fun agentFinished(message: String) {
+        val steps = agentSteps.orEmpty().toList()
+        val goal = Commands.normalize(agentGoal)
+        agentEnd()
+        if (steps.size < 2 || goal.isEmpty() || goal.length > 60 || macros().containsKey(goal)) { respond(message); return }
+        respond(ask("$message " + t("أحفظها عشان أعملها المرة الجاية بدون نت؟ نعم أو لا.", "Keep it, to do it without internet next time? Yes or no."),
+            onNo = { t("تمام.", "OK.") }) {
+            val all = macros()
+            all[goal] = steps
+            saveMacros(all)
+            t("حفظتها. قول: زول نفّذ «$goal».", "Kept. Say: do this, $goal.")
+        })
+    }
+
+    /** "وقف", "استنى", "كمّل", "بتعمل في شنو؟" while the agent works. False when it was something else. */
+    private fun agentWord(text: String): Boolean {
+        if (!agentActive()) return false
+        when (AgentTalk.of(text) ?: return false) {
+            AgentTalk.Word.STOP -> { pending = null; pendingNo = null; stopAgent(t("توقفت.", "Stopped.")) }
+            AgentTalk.Word.PAUSE -> {
+                if (agentAsking) return false
+                agentRun++                               // the step being thought about is dropped
+                agentOn = false; agentPaused = true
+                main.removeCallbacks(agentRunnable)
+                hidePointer()
+                respond(t("مستنيك. قول: كمّل.", "Waiting. Say: continue."))
+            }
+            AgentTalk.Word.GO_ON -> {
+                if (agentAsking) return false
+                if (agentOn) { respond(t("شغال فيها.", "I am on it.")); return true }
+                agentPaused = false; agentOn = true
+                agentBegan = SystemClock.elapsedRealtime()
+                respond(t("حاضر.", "OK."))
+                agentNext(600)
+            }
+            AgentTalk.Word.STATUS -> respond(t("بنفّذ: «$agentGoal». الخطوة $agentStep.", "Working on: $agentGoal. Step $agentStep."))
+        }
+        return true
+    }
+
+    private fun agentLabel(node: AccessibilityNodeInfo): String =
+        listOf(node.text, node.contentDescription, node.hintText).firstNotNullOfOrNull { it?.toString()?.trim()?.ifEmpty { null } }.orEmpty()
+
+    /** The words of a button with no name anywhere, from its id ("btn_send" -> "btn send"); empty when something inside names it. */
+    private fun idWords(node: AccessibilityNodeInfo): String {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(node)
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 20) {
+            val n = queue.removeFirst()
+            seen++
+            if (n !== node && agentLabel(n).isNotEmpty()) return ""
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return node.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ').orEmpty()
+    }
+
+    /** A number that changes when the screen does. [places]: also when things only move (to know that an animation ended). */
+    private fun screenPrint(places: Boolean): Int {
+        var h = rootInActiveWindow?.packageName?.hashCode() ?: 0
+        val r = Rect()
+        for (node in screenNodes(400)) {
+            if (!node.isVisibleToUser) continue
+            h = h * 31 + (node.text?.toString()?.hashCode() ?: 0)
+            h = h * 31 + (node.contentDescription?.toString()?.hashCode() ?: 0)
+            h = h * 31 + (if (node.isChecked) 1 else 0) + (if (node.isSelected) 2 else 0) + (if (node.isFocused) 4 else 0)
+            if (places) { node.getBoundsInScreen(r); h = h * 31 + r.top; h = h * 31 + r.left }
+        }
+        return h
+    }
+
+    /** Call [done] when the screen has come to rest, instead of after a fixed time. */
+    private fun whenSettled(done: () -> Unit) {
+        val settle = Settle(SystemClock.elapsedRealtime())
+        val look = object : Runnable {
+            override fun run() {
+                val rest = try { settle.feed(screenPrint(true), SystemClock.elapsedRealtime()) } catch (_: Exception) { true }
+                if (rest) done() else main.postDelayed(this, 250)
+            }
+        }
+        main.postDelayed(look, 250)
     }
 
     private fun agentObserve(): List<Agent.Item> {
         val items = ArrayList<Agent.Item>()
         val nodes = ArrayList<AccessibilityNodeInfo>()
+        val labels = ArrayList<String>()
+        var secret = false
         for (node in screenNodes(2500)) {
-            if (!node.isVisibleToUser || node.isPassword) continue
-            val label = (node.text ?: node.contentDescription ?: node.hintText)?.toString()?.trim().orEmpty()
-            val kind = when { node.isEditable -> "edit"; node.isClickable -> "button"; else -> "text" }
+            if (!node.isVisibleToUser) continue
+            if (node.isPassword) { secret = true; continue }
+            var label = agentLabel(node)
+            var kind = when { node.isEditable -> "edit"; node.isClickable -> "button"; else -> "text" }
+            if (label.isEmpty() && kind == "button") label = idWords(node)
             if (label.isEmpty() && kind != "edit") continue
             if (kind == "text" && label.length < 2) continue
+            if (node.isCheckable) kind += if (node.isChecked) ", on" else ", off"
             nodes.add(node)
+            labels.add(label)
             items.add(Agent.Item(nodes.size, kind, label.ifEmpty { "(empty field)" }))
             if (items.size >= 45) break
         }
         agentNodes = nodes
+        agentLabels = labels
+        if (secret) agentNote = (agentNote + " There is a password field on this screen: only the user may fill it.").trim()
         return items
     }
 
     private fun agentTick() {
         if (!agentOn) return
-        if (agentStep >= Agent.MAX_STEPS) { stopAgent(t("وصلت للحد الأقصى من الخطوات دون إكمال المهمة.", "I reached the step limit without finishing.")); return }
+        if (agentStep >= Agent.MAX_STEPS || SystemClock.elapsedRealtime() - agentBegan > Agent.MAX_MS) {
+            stopAgent(t("وصلت للحد الأقصى من الخطوات دون إكمال المهمة.", "I reached the step limit without finishing.")); return
+        }
         agentStep++
+        val run = agentRun
         val items = agentObserve()
         val app = rootInActiveWindow?.packageName?.toString().orEmpty()
-        val obs = Agent.observation(app, agentGoal, items, agentDone, agentStep)
+        val obs = Agent.observation(app, agentGoal, items, agentDone, agentStep, agentNote)
+        agentNote = ""
         // few readable elements (a picture, a game, a web page): the agent looks at the screen itself
         if (items.size < 6 && Build.VERSION.SDK_INT >= 30 && prefs.getBoolean("agent_vision", true)) {
             screenPicture { image ->
                 Thread {
                     val raw = if (image != null) visionChat(Agent.SYSTEM + "\n" + Agent.PICTURE, obs, image, 200) ?: cloudChat(Agent.SYSTEM, obs, 200)
                         else cloudChat(Agent.SYSTEM, obs, 200)
-                    main.post { agentAct(raw) }
+                    main.post { if (run == agentRun) agentAct(raw) }
                 }.start()
             }
             return
         }
         Thread {
             val raw = cloudChat(Agent.SYSTEM, obs, 200)
-            main.post { agentAct(raw) }
+            main.post { if (run == agentRun) agentAct(raw) }
         }.start()
     }
 
-    private fun agentNext(delay: Long = 1700) { main.postDelayed(agentRunnable, delay) }
+    private fun agentNext(delay: Long) { main.removeCallbacks(agentRunnable); main.postDelayed(agentRunnable, delay) }
+
+    /** Do one step, wait for the screen to rest, and tell the model whether anything changed. */
+    private fun agentDo(what: String, key: String, step: Macros.Step?, act: () -> Unit) {
+        val run = agentRun
+        val before = screenPrint(false)
+        if (step == null) agentSteps = null else agentSteps?.let { Macros.add(it, step) }
+        act()
+        whenSettled {
+            if (run != agentRun || !agentOn) return@whenSettled
+            val changed = screenPrint(false) != before
+            agentDone.add(what + if (changed) " (screen changed)" else " (NOTHING changed)")
+            when (agentWatch.note(key, before, changed)) {
+                LoopWatch.Verdict.STOP -> { stopAgent(t("بكرر في نفس الخطوة بدون فايدة، فوقفت.", "I was going in circles, so I stopped.")); return@whenSettled }
+                LoopWatch.Verdict.HINT -> agentNote = LoopWatch.HINT
+                LoopWatch.Verdict.OK -> {}
+            }
+            agentTick()
+        }
+    }
+
+    /** Ask before a step. Only a clear yes does it: a no, another command, or silence means it is not done. */
+    private fun agentAsk(question: String, go: () -> Unit) {
+        val run = agentRun
+        agentOn = false
+        agentAsking = true
+        agentSteps = null                                // a task with such a step is never kept to run by itself
+        respond(ask(question, seconds = 30, onNo = { agentEnd(); t("تمام، ما عملتها ووقفت.", "OK, I did not do it and stopped.") }) {
+            if (run == agentRun) { agentAsking = false; agentOn = true; go() }
+            ""
+        })
+        main.postDelayed({
+            if (run == agentRun && agentAsking) {
+                pending = null; pendingNo = null
+                stopAgent(t("ما سمعت رد، فما عملت الخطوة دي ووقفت.", "I heard no answer, so I did not do it and stopped."))
+            }
+        }, 31_000)
+    }
+
+    /** The element as it was when the model saw it, or null when the screen has moved on. */
+    private fun agentNode(n: Int): AccessibilityNodeInfo? {
+        val node = agentNodes.getOrNull(n - 1) ?: return null
+        val seen = agentLabels[n - 1]
+        if (!node.refresh() || !node.isVisibleToUser) return null
+        val now = agentLabel(node).ifEmpty { if (node.isClickable && !node.isEditable) idWords(node) else "" }
+        return if (now == seen) node else null
+    }
+
+    private fun agentGone(n: Int) { agentDone.add("element $n is not there any more"); agentNext(300) }
+
+    /** The smallest button under a point, so a press on the picture is judged by what is really there. */
+    private fun buttonAt(x: Int, y: Int): AccessibilityNodeInfo? {
+        val r = Rect()
+        return screenNodes(2500).filter { it.isVisibleToUser && it.isClickable && run { it.getBoundsInScreen(r); r.contains(x, y) } }
+            .minByOrNull { it.getBoundsInScreen(r); r.width().toLong() * r.height() }
+    }
 
     private fun agentAct(raw: String?) {
         if (!agentOn) return
         val step = raw?.let { Agent.parseStep(it) }
-        if (step == null) { stopAgent(t("لم أفهم رد النموذج، توقفت.", "I could not understand the model, so I stopped.")); return }
-        log("وكيل $agentStep: ${step.action} ${step.n} ${step.text}".trim())
+        if (step == null) {                              // a weak network or a messy answer: try again before giving up
+            if (++agentFails <= 2) { agentStep--; agentNote = "answer with ONE JSON object only"; agentNext(1500L * agentFails); return }
+            stopAgent(if (raw == null) t("ما قدرت أوصل للسيرفر، فوقفت.", "I could not reach the server, so I stopped.")
+                else t("لم أفهم رد النموذج، توقفت.", "I could not understand the model, so I stopped."))
+            return
+        }
+        agentFails = 0
+        log("وكيل $agentStep: ${step.action} ${step.n} ${if (step.action == "type") "" else step.text}".trim())
+        val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+        val own = pkg == packageName
         when (step.action) {
             "tap" -> {
-                val node = agentNodes.getOrNull(step.n - 1)
-                if (node == null) { agentDone.add("tap ${step.n}: no such element"); agentNext(300); return }
-                val label = (node.text ?: node.contentDescription)?.toString().orEmpty()
-                if (Agent.isRisky(label)) {
-                    agentOn = false                       // wait for the answer; a "no" simply ends the task
-                    respond(ask(t("أضغط على «$label»؟ نعم أو لا.", "Press \"$label\"? Yes or no.")) {
-                        agentOn = true
-                        press(node); agentDone.add("tapped $label"); agentNext()
-                        t("حاضر.", "Done.")
-                    })
-                    return
+                val node = agentNode(step.n) ?: run { agentGone(step.n); return }
+                val label = agentLabels[step.n - 1]
+                fun go() {
+                    val live = agentNode(step.n) ?: run { agentGone(step.n); return }   // the screen may have moved while asking
+                    val r = Rect().also { live.getBoundsInScreen(it) }
+                    val s = Macros.Step("click", pkg, live.text?.toString().orEmpty().take(80), live.contentDescription?.toString().orEmpty().take(80),
+                        live.viewIdResourceName.orEmpty(), r.centerX(), r.centerY())
+                    val again = Macros.score(s, live.viewIdResourceName, live.text?.toString(), live.contentDescription?.toString()) >= Macros.ENOUGH
+                    showPointer(r.exactCenterX(), r.exactCenterY())
+                    agentDo("tapped ${AgentGuard.oneLine(label).take(40)}", "tap $label ${r.centerX()} ${r.centerY()}", s.takeIf { again }) { press(live) }
                 }
-                press(node); agentDone.add("tapped $label"); agentNext()
+                val names = listOf(label, node.contentDescription?.toString().orEmpty(), node.viewIdResourceName?.substringAfterLast('/').orEmpty())
+                if (AgentGuard.press(names, pkg, appName(pkg), own) == AgentGuard.Risk.FREE) { go(); return }
+                val wrote = if (agentTyped.isEmpty()) "" else t(" المكتوب: «${agentTyped.take(120)}».", " The text is: ${agentTyped.take(120)}.")
+                agentAsk(t("أضغط على «$label» في ${appName(pkg)}؟$wrote نعم أو لا.", "Press \"$label\" in ${appName(pkg)}?$wrote Yes or no.")) { go() }
             }
             "type" -> {
-                val node = agentNodes.getOrNull(step.n - 1)
-                if (node == null || !node.isEditable) { agentDone.add("type ${step.n}: not an edit field"); agentNext(300); return }
-                node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                setFieldText(node, step.text)
-                agentDone.add("typed text"); agentNext()
-            }
-            "scroll" -> { swipe(step.direction != "up"); agentDone.add("scrolled ${step.direction}"); agentNext() }
-            "tap_xy" -> {
-                if (Agent.isRisky(step.text) || step.text.isBlank()) {      // sending, paying, deleting: only after a yes
-                    agentOn = false
-                    respond(ask(t("الخطوة الجاية: أضغط «${step.text.ifBlank { "نقطة في الشاشة" }}». أواصل؟ نعم أو لا.", "Next: press ${step.text}. Go on?"),
-                        onNo = { stopAgent(t("وقفت.", "Stopped.")); "" }) {
-                        val dm = resources.displayMetrics
-                        tapAt(step.x * dm.widthPixels / 1000f, step.y * dm.heightPixels / 1000f)
-                        agentDone.add("tapped ${step.text}"); agentOn = true; agentNext(); ""
-                    })
-                    return
+                val node = agentNode(step.n) ?: run { agentGone(step.n); return }
+                if (!node.isEditable) { agentDone.add("type ${step.n}: not an edit field"); agentNext(300); return }
+                fun go() {
+                    val live = agentNode(step.n) ?: run { agentGone(step.n); return }
+                    val s = Macros.Step("type", pkg, step.text, id = live.viewIdResourceName.orEmpty())
+                    agentDo("typed text in ${step.n}", "type ${step.n} ${step.text}", s.takeIf { it.id.isNotEmpty() }) {
+                        live.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        if (setFieldText(live, step.text)) agentTyped = step.text
+                    }
                 }
-                val dm = resources.displayMetrics
-                tapAt(step.x * dm.widthPixels / 1000f, step.y * dm.heightPixels / 1000f)
-                agentDone.add("tapped the picture at ${step.x},${step.y}")
-                agentNext()
+                val field = agentLabels[step.n - 1] + " " + node.hintText?.toString().orEmpty() + " " +
+                    node.viewIdResourceName?.substringAfterLast('/').orEmpty()
+                when (AgentGuard.type(field, node.isPassword, pkg, appName(pkg), own)) {
+                    AgentGuard.Risk.FREE -> go()
+                    AgentGuard.Risk.ASK -> agentAsk(t("أكتب «${step.text.take(120)}» في ${appName(pkg)}؟ نعم أو لا.",
+                        "Type \"${step.text.take(120)}\" in ${appName(pkg)}? Yes or no.")) { go() }
+                    AgentGuard.Risk.NEVER -> stopAgent(t("دي خانة سرية، ما بكتب فيها براي. اكتبها إنت، وبعدها كلفني بالباقي.",
+                        "This is a secret field; I do not fill it by myself. Fill it, then ask me for the rest."))
+                }
             }
-            "back" -> { performGlobalAction(GLOBAL_ACTION_BACK); agentDone.add("back"); agentNext() }
-            "home" -> { performGlobalAction(GLOBAL_ACTION_HOME); agentDone.add("home"); agentNext() }
-            "open" -> { val r = openApp(step.text); agentDone.add("opened ${step.text}: $r"); agentNext(2500) }
+            "scroll" -> agentDo("scrolled ${step.direction}", "scroll ${step.direction}",
+                Macros.Step("say", text = if (step.direction == "up") "اطلع" else "انزل")) { swipe(step.direction != "up") }
+            "tap_xy" -> {
+                val area = screenBounds()                // the picture is of the whole screen
+                val x = area.left + step.x * area.width() / 1000
+                val y = area.top + step.y * area.height() / 1000
+                val under = buttonAt(x, y)
+                fun go() {
+                    showPointer(x.toFloat(), y.toFloat())
+                    agentDo("tapped the picture at ${step.x},${step.y}", "xy ${step.x / 40} ${step.y / 40}", null) { tapAt(x.toFloat(), y.toFloat()) }
+                }
+                val names = listOf(step.text, under?.let { callNames(it) }.orEmpty())
+                if (step.text.isNotBlank() && AgentGuard.press(names, pkg, appName(pkg), own) == AgentGuard.Risk.FREE) { go(); return }
+                agentAsk(t("الخطوة الجاية: أضغط «${step.text.ifBlank { "نقطة في الشاشة" }}». أواصل؟ نعم أو لا.", "Next: press ${step.text}. Go on?")) { go() }
+            }
+            "back" -> agentDo("back", "back", Macros.Step("say", text = "ارجع")) { performGlobalAction(GLOBAL_ACTION_BACK) }
+            "home" -> agentDo("home", "home", Macros.Step("say", text = "الرئيسية")) { performGlobalAction(GLOBAL_ACTION_HOME) }
+            "open" -> {
+                fun go() {
+                    val was = lastAppAt
+                    var said = ""
+                    val at = agentSteps
+                    agentDo("open ${step.text}", "open ${step.text}", Macros.Step("open", "?")) { said = openApp(step.text) }
+                    // the routine keeps the app itself, not the word for it
+                    if (at != null) if (lastAppAt != was && lastApp != null) at.lastOrNull()?.takeIf { it.pkg == "?" }?.let { at[at.size - 1] = it.copy(pkg = lastApp!!) }
+                        else agentSteps = null
+                    if (lastAppAt == was) agentDone.add("open ${step.text}: $said")
+                }
+                // "open the door" is the house, not an app
+                if (findDevice(step.text) != null) agentAsk(t("أشغّل «${step.text}» في البيت؟ نعم أو لا.", "Switch on ${step.text} at home? Yes or no.")) { go() }
+                else go()
+            }
             "wait" -> { agentDone.add("waited"); agentNext(2500) }
             "say" -> stopAgent(step.text.ifBlank { t("لا أستطيع المتابعة.", "I cannot continue.") })
-            else -> stopAgent(step.text.ifBlank { t("تمت المهمة.", "Done.") })
+            else -> agentFinished(step.text.ifBlank { t("تمت المهمة.", "Done.") })
         }
+    }
+
+    // a ring where the agent presses, so the person (or a helper) sees what it does
+
+    private var pointer: View? = null
+    private val pointerGone = Runnable { hidePointer() }
+
+    private fun showPointer(x: Float, y: Float) {
+        hidePointer()
+        val size = (56 * resources.displayMetrics.density).toInt()
+        val view = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x33FFC107)
+                setStroke((4 * resources.displayMetrics.density).toInt(), 0xFFFFC107.toInt())
+            }
+        }
+        val lp = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.LEFT
+            this.x = (x - size / 2f).toInt()
+            this.y = (y - size / 2f).toInt()
+        }
+        try {
+            (getSystemService(WINDOW_SERVICE) as WindowManager).addView(view, lp)
+            pointer = view
+            main.postDelayed(pointerGone, 900)
+        } catch (_: Exception) {}
+    }
+
+    private fun hidePointer() {
+        main.removeCallbacks(pointerGone)
+        val view = pointer ?: return
+        pointer = null
+        try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view) } catch (_: Exception) {}
     }
 
     private var lastErr = -1
@@ -3818,7 +4074,7 @@ class JarvisService : AccessibilityService() {
             // a song or video playing on the phone says "زول" too: then the sentence must start with it
             val inMode = wellbeing != null || findPlayer != null || game != null || translating || beads != null ||
                 trainQueue != null || dictating || (pending != null && now < pendingUntil) || now < awakeUntil || captionListeners.isNotEmpty() ||
-                lesson != null
+                lesson != null || agentActive()
             if (!inMode && heard.isNotBlank() && othersPlaying() && list.none { Commands.isEmergency(it) } &&
                 list.none { Commands.wakeAtStart(it) }) { resume(200); return }
             if (wellbeing != null && heard.isNotBlank()) {               // the answer to "are you alright?"
@@ -3844,6 +4100,11 @@ class JarvisService : AccessibilityService() {
                 log("سمعت: $heard")
                 trainHeard(list.map { Commands.stripWake(it) ?: it }.filter { it.isNotBlank() }.ifEmpty { list })
                 return
+            }
+            // stop, wait, go on: at once and without the wake word while the agent works
+            if (agentActive() && list.none { Commands.isEmergency(it) }) {
+                val word = list.map { Commands.stripWake(it) ?: it }.firstOrNull { AgentTalk.of(it) != null }
+                if (word != null) { log("سمعت: $heard"); handleText(word); return }
             }
             if (dictating && secretPending == null && heard.isNotBlank() && dictate(heard)) return
             val waiting = pending != null && SystemClock.elapsedRealtime() < pendingUntil
@@ -3889,11 +4150,9 @@ class JarvisService : AccessibilityService() {
         if (trainQueue != null && text.isNotBlank()) {
             if (Commands.isEmergency(text)) trainQueue = null else { trainHeard(listOf(text)); return }
         }
-        if (agentOn && text.isNotBlank()) {                       // the person spoke: they take over
-            agentOn = false
-            main.removeCallbacks(agentRunnable)
-            if (Commands.normalize(text).trim() in setOf("توقف", "وقف", "كفايه", "خلاص", "الغ", "stop", "cancel")) { respond(t("توقفت.", "Stopped.")); return }
-        }
+        if (text.isNotBlank() && agentWord(text)) return
+        // the person said something else: they take over (the answer to the agent's question is handled below)
+        if (agentActive() && text.isNotBlank() && !(agentAsking && Commands.yesNo(text) != null)) agentEnd()
         if (text.isNotBlank() && checkSecret(text)) return
         if (text.isNotBlank() && readControl(text)) return
         main.removeCallbacks(readAdvance)
@@ -4792,7 +5051,13 @@ class JarvisService : AccessibilityService() {
     }
 
     /** Run several commands one after the other, leaving the screen time to change in between. */
-    private fun runAll(commands: List<Cmd>, index: Int) {
+    private fun runAll(commands: List<Cmd>, index: Int, tries: Int = 0) {
+        // "افتح الساعة ثم اضغط المنبه": the button may need a moment to appear on a slow phone
+        val button = (commands[index] as? Cmd.Tap)?.label
+        if (index > 0 && tries < 6 && button != null && button.toIntOrNull() == null && findByLabel(button) == null) {
+            main.postDelayed({ runAll(commands, index, tries + 1) }, 600)
+            return
+        }
         if (index == 0) beep(2)
         if (index == 0 && commands.none { it is Cmd.Repeat }) lastCmds = commands
         val reply = try {
