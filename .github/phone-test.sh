@@ -25,6 +25,19 @@ for m in list(re.finditer(r'FATAL EXCEPTION.*?(?=\n[^\n]*\bI/|\Z)', log, re.S))[
 a = [l for l in log.splitlines() if 'ANR in org.jarvis' in l][:6]
 if a: note('error', 'frozen', '\n'.join(a))
 PY
+# a few screens, small, on the build's page: how the app looks can then be checked without downloading anything
+pip install -q pillow 2>/dev/null || pip install -q --break-system-packages pillow
+python3 - <<'PY'
+import base64, glob, io
+from PIL import Image
+for name in ('2-home', '3-features', '10-conversation', '12-home-listening', '13-board'):
+    for p in glob.glob(f'phone-out/zol-{name}.png'):
+        im = Image.open(p).convert('RGB'); im.thumbnail((330, 740))
+        for q in (70, 50, 35):
+            b = io.BytesIO(); im.save(b, 'WEBP', quality=q); t = base64.b64encode(b.getvalue()).decode()
+            if len(t) < 36000: break
+        print(f'::notice title=shot {name}::{t}')
+PY
 # which app came to the front, and who asked for it
 grep -E 'ActivityTaskManager: START|ANR in|am_anr|Force finishing|has died|Displayed ' phone-out/logcat.txt | grep -vE 'gms|bugle' | cut -c1-230 > phone-out/fronts.txt
 python3 - <<'PY'
@@ -41,3 +54,4 @@ print('::notice title=stalls::' + '%0A'.join([x for x in l if 'ANR in' in x or '
 PY
 grep -A12 -E 'FATAL EXCEPTION|ANR in org.jarvis' phone-out/logcat.txt | head -60
 grep -qE '^OK \(' phone-out/result.txt && ! grep -q 'ANR in org.jarvis' phone-out/logcat.txt
+

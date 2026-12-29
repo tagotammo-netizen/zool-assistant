@@ -4486,7 +4486,7 @@ class JarvisService : AccessibilityService() {
     private class PointerView(context: Context) : View(context) {
         private val d = resources.displayMetrics.density
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFC107.toInt() }
-        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0B1B33.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.8f * d; strokeJoin = Paint.Join.ROUND }
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF082C2E.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.8f * d; strokeJoin = Paint.Join.ROUND }
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFC107.toInt(); style = Paint.Style.STROKE; strokeWidth = 3 * d }
         private val origin = IntArray(2)
         private val arrow = Path()
@@ -4494,7 +4494,7 @@ class JarvisService : AccessibilityService() {
         var py = resources.displayMetrics.heightPixels * 0.8f
         private var beat = 0f
         private var words = ""
-        private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF20B1B33.toInt() }
+        private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF2082C2E.toInt() }
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 12.5f * d; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
 
         fun say(text: String) { words = if (text.length > 34) text.take(33) + "…" else text; invalidate() }
@@ -4592,7 +4592,7 @@ class JarvisService : AccessibilityService() {
     private class MarkView(context: Context, private val target: Rect, private val words: String) : View(context) {
         private val d = resources.displayMetrics.density
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFC107.toInt(); style = Paint.Style.STROKE; strokeWidth = 5 * d }
-        private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF20B3954.toInt() }
+        private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF2082C2E.toInt() }
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 20 * d; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
         private val origin = IntArray(2)
         override fun onDraw(canvas: Canvas) {
@@ -6878,10 +6878,10 @@ class JarvisService : AccessibilityService() {
             setColor(when {
                 removing -> 0xFFE53935.toInt()
                 awake -> 0xFF2E7D32.toInt()
-                listening -> 0xFF1E88E5.toInt()
-                else -> 0xE6263349.toInt()
+                listening -> 0xFF0D5F63.toInt()
+                else -> 0xE6123F41.toInt()
             })
-            setStroke((1.5f * d).toInt(), 0xFF4FC3F7.toInt())
+            setStroke((1.5f * d).toInt(), 0xFF2FA09A.toInt())
         }
         view.alpha = if (removing || listening) 1f else 0.85f
     }
@@ -7400,9 +7400,9 @@ class JarvisService : AccessibilityService() {
     /** Draws a small numbered badge on every button so it can be pressed by saying its number. */
     private class NumbersView(context: Context, private val items: List<Rect>) : View(context) {
         private val density = resources.displayMetrics.density
-        private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF20B3954.toInt() }
+        private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF2082C2E.toInt() }
         private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF4FC3F7.toInt()
+            color = 0xFF2FA09A.toInt()
             style = Paint.Style.STROKE
             strokeWidth = 1.5f * density
         }
@@ -7436,9 +7436,9 @@ class JarvisService : AccessibilityService() {
     private class GridView(context: Context, private val area: Rect) : View(context) {
         private val density = resources.displayMetrics.density
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xCC4FC3F7.toInt(); style = Paint.Style.STROKE; strokeWidth = 2f * density
+            color = 0xCC2FA09A.toInt(); style = Paint.Style.STROKE; strokeWidth = 2f * density
         }
-        private val shade = Paint().apply { color = 0x330B3954 }
+        private val shade = Paint().apply { color = 0x33082C2E }
         private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFFFFFFFF.toInt(); textSize = 26f * density; isFakeBoldText = true; textAlign = Paint.Align.CENTER
             setShadowLayer(4f * density, 0f, 0f, 0xFF000000.toInt())

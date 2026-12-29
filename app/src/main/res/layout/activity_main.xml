@@ -47,7 +47,6 @@
                 android:layout_marginStart="12dp"
                 android:background="@drawable/bg_logo"
                 android:importantForAccessibility="no"
-                android:padding="2dp"
                 android:src="@drawable/johnny_logo" />
 
             <LinearLayout
@@ -118,22 +117,19 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:id="@+id/hero"
                     android:background="@drawable/bg_hero"
                     android:orientation="vertical"
-                    android:paddingStart="20dp"
-                    android:paddingEnd="20dp"
-                    android:paddingBottom="22dp">
+                    android:paddingBottom="20dp">
 
                     <FrameLayout
                         android:layout_width="match_parent"
                         android:layout_height="210dp">
 
-                        <View
-                            android:id="@+id/micGlow"
-                            android:layout_width="190dp"
-                            android:layout_height="190dp"
-                            android:layout_gravity="center"
-                            android:background="@drawable/bg_glow" />
+                        <org.jarvis.assistant.RiverView
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:importantForAccessibility="no" />
 
                         <View
                             android:id="@+id/micRing"
@@ -167,6 +163,9 @@
                         android:id="@+id/status"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="20dp"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginEnd="20dp"
                         android:gravity="center"
                         android:textColor="@color/on_surface"
                         android:textSize="20sp"
@@ -176,7 +175,9 @@
                         android:id="@+id/hint"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="20dp"
                         android:layout_marginTop="6dp"
+                        android:layout_marginEnd="20dp"
                         android:gravity="center"
                         android:lineSpacingExtra="3dp"
                         android:textColor="@color/muted"
@@ -244,7 +245,7 @@
                             android:layout_marginTop="10dp"
                             android:max="100"
                             app:indicatorColor="@color/primary"
-                            app:trackColor="#33CDEBFA"
+                            app:trackColor="#330D5F63"
                             app:trackCornerRadius="4dp"
                             app:trackThickness="6dp" />
 

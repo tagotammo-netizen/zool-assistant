@@ -45,7 +45,7 @@ class SetupWizard(private val activity: Activity, private val steps: () -> List<
         index = list.indexOfFirst { !it.done() }.coerceAtLeast(0)
         spoken = -1                                  // opened again: the step is read aloud again
         val box = FrameLayout(activity).apply {
-            setBackgroundColor(0xFF081222.toInt())
+            setBackgroundColor(Look.BG)
             isClickable = true                       // nothing behind it is pressed by mistake
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
@@ -94,7 +94,7 @@ class SetupWizard(private val activity: Activity, private val steps: () -> List<
     private fun big(text: String, color: Int, click: () -> Unit) = TextView(activity).apply {
         this.text = text
         textSize = 21f
-        setTextColor(0xFFFFFFFF.toInt())
+        setTextColor(Look.on(color))
         gravity = Gravity.CENTER
         background = GradientDrawable().apply { setColor(color); cornerRadius = 20 * d }
         isClickable = true
@@ -115,7 +115,7 @@ class SetupWizard(private val activity: Activity, private val steps: () -> List<
         val count = TextView(activity).apply {
             text = "خطوة ${index + 1} من ${list.size}" + if (s.optional) " • اختيارية" else ""
             textSize = 16f
-            setTextColor(0xFF90A4AE.toInt())
+            setTextColor(Look.MUTED)
         }
         col.addView(count)
         val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -126,24 +126,24 @@ class SetupWizard(private val activity: Activity, private val steps: () -> List<
         col.addView(TextView(activity).apply {
             text = (if (isDone(s)) "✓ " else "") + s.title
             textSize = 28f
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(Look.INK)
             setLineSpacing(0f, 1.1f)
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(30) })
         col.addView(TextView(activity).apply {
             text = s.explain
             textSize = 20f
-            setTextColor(0xFFCFD8DC.toInt())
+            setTextColor(Look.INK)
             setLineSpacing(0f, 1.25f)
         }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = px(18) })
-        col.addView(big(s.button, 0xFF1E88E5.toInt()) { s.action() }, LinearLayout.LayoutParams(-1, px(76)))
+        col.addView(big(s.button, Look.RIVER) { s.action() }, LinearLayout.LayoutParams(-1, px(76)))
         s.confirm?.let { label ->
-            col.addView(big(label, 0xFF2E7D32.toInt()) { confirmed.add(s.title); s.onConfirm(); refresh() },
+            col.addView(big(label, Look.GREEN) { confirmed.add(s.title); s.onConfirm(); refresh() },
                 LinearLayout.LayoutParams(-1, px(64)).apply { topMargin = px(10) })
         }
         val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(big("🔊 اسمع تاني", 0x33FFFFFF) { spoken = -1; speak() }, LinearLayout.LayoutParams(0, px(60), 1f))
+        row.addView(big("🔊 اسمع تاني", Look.SAND) { spoken = -1; speak() }, LinearLayout.LayoutParams(0, px(60), 1f))
         val last = index >= list.size - 1
-        row.addView(big(if (last) "خلاص" else if (isDone(s) || s.optional) "التالي ←" else "تخطّي", 0x33FFFFFF) {
+        row.addView(big(if (last) "خلاص" else if (isDone(s) || s.optional) "التالي ←" else "تخطّي", Look.SAND) {
             if (last) finish() else { index++; render() }
         }, LinearLayout.LayoutParams(0, px(60), 1f).apply { marginStart = px(10) })
         col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })

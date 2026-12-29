@@ -110,7 +110,7 @@ class SwitchControl(
         private var flashUntil = 0L
         private val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5 * d; color = 0xFFFFD600.toInt() }
         private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFD600 }
-        private val stripBg = Paint().apply { color = 0xE60A1426.toInt() }
+        private val stripBg = Paint().apply { color = 0xE6082C2E.toInt() }
         private val cell = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF }
         private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; textSize = 13 * d }
         private val r = RectF()

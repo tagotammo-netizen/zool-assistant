@@ -1,4 +1,4 @@
-<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#334FC3F7">
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#330D5F63">
     <item>
         <shape android:shape="oval">
             <solid android:color="@color/surface" />

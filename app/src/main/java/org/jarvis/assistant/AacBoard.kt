@@ -34,7 +34,7 @@ class AacBoard(
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setBackgroundColor(0xF5081222.toInt())
+            setBackgroundColor(Look.BG)
             setPadding(px(12), px(28), px(12), px(20))
         }
         root = box
@@ -75,7 +75,7 @@ class AacBoard(
     private fun button(text: String, color: Int, size: Float, click: () -> Unit) = TextView(context).apply {
         this.text = text
         textSize = size
-        setTextColor(0xFFFFFFFF.toInt())
+        setTextColor(Look.on(color))
         gravity = Gravity.CENTER
         background = rounded(color)
         isClickable = true
@@ -91,16 +91,16 @@ class AacBoard(
         // top: what happens to a card, and close
         val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         top.addView(button(if (toCaregiver) "📩 بيترسل للمرافق" else "🔊 بيتقال بصوت عالي",
-            if (toCaregiver) 0xFF6A1B9A.toInt() else 0xFF1565C0.toInt(), 17f) {
+            if (toCaregiver) Look.SUN else Look.RIVER, 17f) {
             toCaregiver = !toCaregiver; render()
         }, LinearLayout.LayoutParams(0, px(58), 1f))
-        top.addView(button("✕ اقفل", 0xFFC62828.toInt(), 17f) { onClose() },
+        top.addView(button("✕ اقفل", Look.RED, 17f) { onClose() },
             LinearLayout.LayoutParams(px(110), px(58)).apply { marginStart = px(8) })
         box.addView(top)
         // the pages
         val tabs = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         for ((i, p) in pages.withIndex()) {
-            tabs.addView(button(p.title, if (i == page) 0xFF00897B.toInt() else 0x33FFFFFF, 16f) { page = i; render() },
+            tabs.addView(button(p.title, if (i == page) Look.RIVER else Look.SAND, 16f) { page = i; render() },
                 LinearLayout.LayoutParams(0, px(52), 1f).apply { marginStart = if (i == 0) 0 else px(6) })
         }
         box.addView(tabs, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -111,7 +111,7 @@ class AacBoard(
         for (row in cards.chunked(2)) {
             val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             for ((j, card) in row.withIndex()) {
-                val view = button("${card.emoji}\n${card.text}", if (card.urgent) 0xFFB71C1C.toInt() else 0xFF263445.toInt(), 19f) {
+                val view = button("${card.emoji}\n${card.text}", if (card.urgent) Look.RED else Look.CARD, 19f) {
                     onCard(card, toCaregiver)
                 }
                 view.setLineSpacing(0f, 1.15f)

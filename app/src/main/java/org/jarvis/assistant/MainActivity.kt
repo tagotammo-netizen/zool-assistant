@@ -126,8 +126,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs.getString("last_crash", null)?.let { crashScreen = true; showCrash(it); return }
-        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+        enableEdgeToEdge(SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT), SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT))
         setContentView(R.layout.activity_main)
+        findViewById<View>(R.id.hero).clipToOutline = true       // the water ends at the card's round corners
         downloads = DownloadUi.Panel(this).also { it.attach() }
         drawer = findViewById(R.id.drawer)
         val home = findViewById<View>(R.id.main)
@@ -234,12 +235,12 @@ class MainActivity : AppCompatActivity() {
         box.addView(TextView(this).apply {
             this.text = "توقف ${Brand.NAME} في المرة السابقة بسبب خطأ"
             textSize = 20f
-            setTextColor(Color.WHITE)
+            setTextColor(Look.INK)
         })
         box.addView(TextView(this).apply {
             this.text = "انسخ الخطأ وأرسله للمطوّر حتى يصلحه، ثم اضغط «تشغيل التطبيق»."
             textSize = 14f
-            setTextColor(0xFFB0BEC5.toInt())
+            setTextColor(Look.MUTED)
             setPadding(0, dp(8), 0, dp(12))
         })
         fun button(label: String, action: () -> Unit) = android.widget.Button(this).apply {
@@ -259,11 +260,11 @@ class MainActivity : AppCompatActivity() {
             this.text = text
             textSize = 11f
             typeface = android.graphics.Typeface.MONOSPACE
-            setTextColor(0xFFE6EDF7.toInt())
+            setTextColor(Look.INK)
             setTextIsSelectable(true)
             setPadding(0, dp(12), 0, 0)
         })
-        setContentView(ScrollView(this).apply { setBackgroundColor(0xFF0A1426.toInt()); addView(box) })
+        setContentView(ScrollView(this).apply { setBackgroundColor(Look.BG); addView(box) })
     }
 
     // ---- settings drawer
@@ -1059,7 +1060,7 @@ class MainActivity : AppCompatActivity() {
         ui.removeCallbacksAndMessages(null)
         if (awake) ui.postDelayed({ refresh() }, 12_300)
         micButton.setBackgroundResource(if (on) R.drawable.bg_mic_on else R.drawable.bg_mic_off)
-        micIcon.setColorFilter(ContextCompat.getColor(this, if (on) R.color.on_primary else R.color.muted))
+        micIcon.setColorFilter(ContextCompat.getColor(this, if (on) R.color.sunset else R.color.muted))
         renderChat(JarvisService.history.takeLast(12))
         renderLearn()
         renderDiag()
@@ -1454,7 +1455,7 @@ class MainActivity : AppCompatActivity() {
             val tv = TextView(this)
             tv.text = if (mine || jarvis) body else line
             tv.textSize = if (mine || jarvis) 15f else 12f
-            tv.setTextColor(ContextCompat.getColor(this, if (mine || jarvis) R.color.on_surface else R.color.muted))
+            tv.setTextColor(ContextCompat.getColor(this, if (mine) R.color.on_primary else if (jarvis) R.color.on_surface else R.color.muted))
             val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             lp.topMargin = dp(6)
             if (mine || jarvis) {

@@ -493,6 +493,17 @@ class PhoneTest {
         prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").putBoolean("agent_on", false).commit()
     }
 
+    /** The look: pictures for the eye of whoever builds it. */
+    @Test fun h798_theLook() {
+        open(MainActivity::class.java)
+        inst.runOnMainSync { JarvisService.history.clear(); JarvisService.history.addAll(listOf("سمعت: يا زول افتح يوتيوب شغّل الفيديو الأول", "زول: تمام، شغّلتو ليك.")); JarvisService.instance!!.startListening(false) }
+        open(MainActivity::class.java); SystemClock.sleep(1_500)
+        shot("12-home-listening")
+        inst.runOnMainSync { JarvisService.instance!!.stopListening() }
+        say("لوحة الكلام", 1_200); shot("13-board"); say("اقفل لوحة الكلام", 600)
+        healthy("the look")
+    }
+
     /** Reading the screen stops at a word, and Zol is ready at once. */
     @Test fun h8_readingStops() {
         open(FeaturesActivity::class.java); SystemClock.sleep(800)

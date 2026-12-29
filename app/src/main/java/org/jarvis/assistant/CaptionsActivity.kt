@@ -46,7 +46,7 @@ class CaptionsActivity : AppCompatActivity() {
             text = label
             textSize = 18f
             setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { cornerRadius = 18 * d; setColor(0xFF1E3A5F.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = 18 * d; setColor(Look.RIVER) }
             setOnClickListener { click() }
         }
         bar.addView(button("أكبر") { resize(4f) }, LinearLayout.LayoutParams(0, px(58), 1f).apply { marginEnd = px(6) })

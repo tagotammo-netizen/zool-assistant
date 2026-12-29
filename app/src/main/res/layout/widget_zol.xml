@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_hero"
+    android:background="@drawable/bg_widget"
     android:gravity="center"
     android:orientation="horizontal"
     android:padding="6dp">
@@ -13,9 +13,11 @@
         android:layout_height="match_parent"
         android:layout_weight="1"
         android:contentDescription="زول يسمعك"
+        android:drawableTop="@drawable/ic_mic"
+        android:drawableTint="@color/on_primary"
         android:gravity="center"
-        android:text="🎤 اسمعني"
-        android:textColor="#FFFFFF"
+        android:text="اسمعني"
+        android:textColor="@color/on_primary"
         android:textSize="17sp" />
 
     <TextView
@@ -24,8 +26,10 @@
         android:layout_height="match_parent"
         android:layout_weight="1"
         android:contentDescription="محادثة حية مع زول"
+        android:drawableTop="@drawable/art_talk"
+        android:drawableTint="@color/on_primary"
         android:gravity="center"
-        android:text="🗨 نتكلم"
-        android:textColor="#FFFFFF"
+        android:text="نتكلم"
+        android:textColor="@color/on_primary"
         android:textSize="17sp" />
 </LinearLayout>

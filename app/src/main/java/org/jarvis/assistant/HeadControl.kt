@@ -300,10 +300,10 @@ class HeadControl(
         private var keyBoxes: List<Pair<HeadKeys.Key, HeadKeys.Box>> = emptyList()
         private val kbArea = RectF()
         private var hovered = -1
-        private val kbPanel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF20A1426.toInt() }
+        private val kbPanel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF2082C2E.toInt() }
         private val keyBg = Paint(Paint.ANTI_ALIAS_FLAG)
         private val keyText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER }
-        private val previewText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE3F2FD.toInt(); textAlign = Paint.Align.RIGHT }
+        private val previewText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD2E6E1.toInt(); textAlign = Paint.Align.RIGHT }
         private val kbRect = RectF()
 
         private val d = context.resources.displayMetrics.density
@@ -311,10 +311,10 @@ class HeadControl(
         private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 8 * d; color = 0x66000000 }
         private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5 * d; strokeCap = Paint.Cap.ROUND; color = 0xFFFFB74D.toInt() }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCC0A1426.toInt() }
+        private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCC082C2E.toInt() }
         private val cell = Paint(Paint.ANTI_ALIAS_FLAG)
         private val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; textSize = 20 * d }
-        private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCDEBFA.toInt(); textAlign = Paint.Align.CENTER; textSize = 9 * d }
+        private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD2E6E1.toInt(); textAlign = Paint.Align.CENTER; textSize = 9 * d }
         private val box = RectF()
         private val cells = ArrayList<Pair<Action, RectF>>()
         private var cx = -1f
@@ -400,7 +400,7 @@ class HeadControl(
                 val (key, b) = pair
                 kbRect.set(b.left + 3 * d, b.top + 3 * d, b.right - 3 * d, b.bottom - 3 * d)
                 keyBg.color = when {
-                    i == hovered -> 0xFF1E88E5.toInt()
+                    i == hovered -> 0xFF0D5F63.toInt()
                     key.kind == HeadKeys.Kind.SUGGEST -> if (key.value.isEmpty()) 0x14FFFFFF else 0x4426A69A
                     key.kind == HeadKeys.Kind.CHAR -> 0x33FFFFFF
                     key.kind == HeadKeys.Kind.ENTER -> 0xFF2E7D32.toInt()
@@ -426,7 +426,7 @@ class HeadControl(
                 for ((a, r) in cells) {
                     val active = (a == Action.PAUSE && paused) || (a == Action.LONG_PRESS && longNext)
                     cell.color = when {
-                        a == hover -> 0xFF1E88E5.toInt()
+                        a == hover -> 0xFF0D5F63.toInt()
                         active -> 0xFFFFB74D.toInt()
                         else -> 0x33FFFFFF
                     }
@@ -443,7 +443,7 @@ class HeadControl(
                 !face -> Color.GRAY
                 longNext -> 0xFFB388FF.toInt()
                 paused && hover == null -> 0xFFFFB74D.toInt()
-                else -> 0xFF4FC3F7.toInt()
+                else -> 0xFF2FA09A.toInt()
             }
             ring.color = color
             dot.color = color

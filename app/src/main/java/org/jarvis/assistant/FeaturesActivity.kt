@@ -29,7 +29,7 @@ class FeaturesActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val scroll = ScrollView(this).apply { setBackgroundColor(0xFF081222.toInt()); isFillViewport = true }
+        val scroll = ScrollView(this).apply { setBackgroundColor(Look.BG); isFillViewport = true }
         list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -70,17 +70,18 @@ class FeaturesActivity : AppCompatActivity() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(TextView(this).apply {
             text = "ميزات زول"
-            textSize = 26f
-            setTextColor(Color.WHITE)
+            textSize = 24f
+            setTextColor(Look.INK)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(tileView("✕", "رجوع", "", 0x33FFFFFF) { finish() }, LinearLayout.LayoutParams(px(96), px(56)))
+        top.addView(tileView(0, "رجوع", "", Look.CARD) { finish() }, LinearLayout.LayoutParams(px(96), px(56)))
         list.addView(top)
+        list.addView(RiverBand(this), LinearLayout.LayoutParams(-1, px(14)).apply { topMargin = px(14) })
         val service = JarvisService.instance
         if (service == null) list.addView(TextView(this).apply {
             text = "خدمة زول مقفولة. اضغط هنا وفعّلها عشان الميزات تشتغل."
             textSize = 16f
-            setTextColor(0xFFFFCC80.toInt())
+            setTextColor(Look.SUN)
             setPadding(0, px(12), 0, 0)
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         })
@@ -88,7 +89,8 @@ class FeaturesActivity : AppCompatActivity() {
             list.addView(TextView(this).apply {
                 text = group.title
                 textSize = 17f
-                setTextColor(0xFF80CBC4.toInt())
+                setTextColor(Look.RIVER)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setPadding(0, px(22), 0, px(8))
             })
             for (row in group.tiles.chunked(2)) {
@@ -105,11 +107,11 @@ class FeaturesActivity : AppCompatActivity() {
                         else -> tile.title
                     }
                     val color = when {
-                        tile.command == "ساعدوني" -> 0xFFB71C1C.toInt()
-                        on -> 0xFF00796B.toInt()
-                        else -> 0xFF1C2B3C.toInt()
+                        tile.command == "ساعدوني" -> Look.RED
+                        on -> Look.RIVER
+                        else -> Look.CARD
                     }
-                    line.addView(tileView(tile.emoji, title, tile.hint, color) { press(tile) },
+                    line.addView(tileView(Look.art(tile.title), title, tile.hint, color) { press(tile) },
                         LinearLayout.LayoutParams(0, px(112), 1f).apply { marginStart = if (i == 0) 0 else px(10) })
                 }
                 if (row.size == 1) line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = px(10) })
@@ -118,18 +120,20 @@ class FeaturesActivity : AppCompatActivity() {
         }
     }
 
-    private fun tileView(emoji: String, title: String, hint: String, color: Int, click: () -> Unit) = LinearLayout(this).apply {
+    private fun tileView(art: Int, title: String, hint: String, color: Int, click: () -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-        background = GradientDrawable().apply { setColor(color); cornerRadius = 20 * d }
+        background = GradientDrawable().apply { setColor(color); cornerRadius = 22 * d; if (color == Look.CARD) setStroke(px(1), Look.LINE) }
         isClickable = true
         isFocusable = true
         contentDescription = "$title. $hint"
         setPadding(px(8), px(8), px(8), px(8))
-        addView(TextView(context).apply { text = emoji; textSize = 26f; gravity = Gravity.CENTER })
-        addView(TextView(context).apply { text = title; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER })
+        if (art != 0) addView(android.widget.ImageView(context).apply {
+            setImageResource(art); setColorFilter(if (color == Look.CARD) Look.RIVER else Look.on(color))
+        }, LinearLayout.LayoutParams(px(30), px(30)).apply { bottomMargin = px(6) })
+        addView(TextView(context).apply { text = title; textSize = 15f; setTextColor(Look.on(color)); gravity = Gravity.CENTER; setTypeface(typeface, android.graphics.Typeface.BOLD) })
         if (hint.isNotEmpty()) addView(TextView(context).apply {
-            text = hint; textSize = 12f; setTextColor(0xFF90A4AE.toInt()); gravity = Gravity.CENTER; maxLines = 1
+            text = hint; textSize = 12f; setTextColor(if (color == Look.CARD) Look.MUTED else Look.on(color)); gravity = Gravity.CENTER; maxLines = 1
         })
         setOnClickListener { click() }
     }

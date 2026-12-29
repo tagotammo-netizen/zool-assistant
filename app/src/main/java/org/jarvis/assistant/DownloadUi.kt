@@ -119,25 +119,25 @@ object DownloadUi {
             val card = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(px(14), px(10), px(14), px(10))
-                background = GradientDrawable().apply { setColor(0xF0102033.toInt()); cornerRadius = 16 * d }
+                background = GradientDrawable().apply { setColor(Look.CARD); cornerRadius = 16 * d }
                 elevation = 8 * d
             }
             val top = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             top.addView(TextView(activity).apply {
-                text = "⬇ ${j.title}"; textSize = 15f; setTextColor(Color.WHITE)
+                text = "⬇ ${j.title}"; textSize = 15f; setTextColor(Look.INK)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             top.addView(TextView(activity).apply {
                 tag = "cancel"
                 text = "إلغاء"
                 textSize = 14f
-                setTextColor(0xFFFF8A80.toInt())
+                setTextColor(Look.RED)
                 setPadding(px(10), px(4), px(10), px(4))
                 setOnClickListener { Downloads.cancel(j.id) }
             })
             card.addView(top)
             val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
             card.addView(bar, LinearLayout.LayoutParams(-1, px(10)).apply { topMargin = px(8) })
-            val text = TextView(activity).apply { textSize = 13f; setTextColor(0xFFB0BEC5.toInt()) }
+            val text = TextView(activity).apply { textSize = 13f; setTextColor(Look.MUTED) }
             card.addView(text, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6) })
             box.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8) })
             return Triple(card, bar, text)

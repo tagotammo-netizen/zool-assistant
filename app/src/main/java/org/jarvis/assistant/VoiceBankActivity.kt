@@ -37,7 +37,7 @@ class VoiceBankActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val scroll = ScrollView(this).apply { setBackgroundColor(0xFF081222.toInt()) }
+        val scroll = ScrollView(this).apply { setBackgroundColor(Look.BG) }
         list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -64,14 +64,14 @@ class VoiceBankActivity : AppCompatActivity() {
         return (mine + board).distinct()
     }
 
-    private fun label(text: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
+    private fun label(text: String, size: Float, color: Int = Look.INK) = TextView(this).apply {
         this.text = text; textSize = size; setTextColor(color)
     }
 
     private fun button(text: String, color: Int, click: () -> Unit) = Button(this).apply {
         this.text = text
         textSize = 16f
-        setTextColor(Color.WHITE)
+        setTextColor(Look.on(color))
         background = GradientDrawable().apply { cornerRadius = 14 * d; setColor(color) }
         setOnClickListener { click() }
     }
@@ -80,20 +80,20 @@ class VoiceBankActivity : AppCompatActivity() {
         list.removeAllViews()
         list.addView(label("🎙 بنك صوتك", 26f))
         list.addView(label("سجّل الجمل البتقولها كتير بصوتك إنت. بعدها، أي مرة زول يقول الجملة دي (لوحة الكلام، أو «قول بصوتي»)، " +
-            "بيسمّع صوتك إنت بدل صوت التلفون. سجّلها وإنت مرتاح، في مكان هادي.", 14f, 0xFFB8C7D9.toInt()).apply { setPadding(0, px(6), 0, px(14)) })
+            "بيسمّع صوتك إنت بدل صوت التلفون. سجّلها وإنت مرتاح، في مكان هادي.", 14f, Look.MUTED).apply { setPadding(0, px(6), 0, px(14)) })
 
         // say anything: in the person's voice when it was recorded, the phone's otherwise
         val say = EditText(this).apply {
             hint = "اكتب حاجة وزول يقولها"
-            setTextColor(Color.WHITE); setHintTextColor(0xFF7F8FA6.toInt()); textSize = 18f
+            setTextColor(Look.INK); setHintTextColor(Look.MUTED); textSize = 18f
         }
         list.addView(say)
         val sayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        sayRow.addView(button("🔊 قول بصوتي", 0xFF1F7A4D.toInt()) {
+        sayRow.addView(button("🔊 قول بصوتي", Look.GREEN) {
             val t = say.text.toString().trim()
             if (t.isNotEmpty()) JarvisService.instance?.sayNow(t) ?: toast("شغّل خدمة زول أولاً")
         }, LinearLayout.LayoutParams(0, px(54), 1f).apply { marginEnd = px(6) })
-        sayRow.addView(button("➕ زيدها للبنك", 0xFF1E3A5F.toInt()) {
+        sayRow.addView(button("➕ زيدها للبنك", Look.RIVER) {
             val t = say.text.toString().trim()
             if (t.isEmpty()) return@button
             val mine = prefs.getString("bank_phrases", "").orEmpty().lines().filter { it.isNotBlank() }
@@ -105,28 +105,28 @@ class VoiceBankActivity : AppCompatActivity() {
 
         val all = phrases()
         val done = all.count { file(it).length() > 0 }
-        list.addView(label("سجّلت $done من ${all.size}", 15f, 0xFF8FD9B6.toInt()).apply { setPadding(0, 0, 0, px(8)) })
+        list.addView(label("سجّلت $done من ${all.size}", 15f, Look.GREEN).apply { setPadding(0, 0, 0, px(8)) })
         for (p in all) {
             val has = file(p).length() > 0
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(px(10), px(8), px(10), px(8))
-                background = GradientDrawable().apply { cornerRadius = 14 * d; setColor(0xFF12243B.toInt()) }
+                background = GradientDrawable().apply { cornerRadius = 14 * d; setColor(Look.CARD) }
             }
             row.addView(label((if (has) "✓ " else "") + p, 17f), LinearLayout.LayoutParams(0, -2, 1f))
             val rec = recording == p
-            row.addView(button(if (rec) "⏹" else "🎙", if (rec) 0xFFB3261E.toInt() else 0xFF2D4F7C.toInt()) {
+            row.addView(button(if (rec) "⏹" else "🎙", if (rec) Look.RED else Look.RIVER) {
                 if (rec) stop(true) else start(p)
             }, LinearLayout.LayoutParams(px(58), px(50)).apply { marginStart = px(6) })
             if (has) {
-                row.addView(button("▶", 0xFF1F7A4D.toInt()) { play(file(p)) }, LinearLayout.LayoutParams(px(50), px(50)).apply { marginStart = px(6) })
-                row.addView(button("🗑", 0xFF5A2A2A.toInt()) { file(p).delete(); render() }, LinearLayout.LayoutParams(px(50), px(50)).apply { marginStart = px(6) })
+                row.addView(button("▶", Look.GREEN) { play(file(p)) }, LinearLayout.LayoutParams(px(50), px(50)).apply { marginStart = px(6) })
+                row.addView(button("🗑", Look.SAND) { file(p).delete(); render() }, LinearLayout.LayoutParams(px(50), px(50)).apply { marginStart = px(6) })
             }
             list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8) })
         }
         list.addView(label("صوت كامل يشبهك لأي جملة (مش بس المسجّلة) محتاج خدمة مدفوعة على النت. الجمل المسجّلة هنا بتفضل صوتك الحقيقي، " +
-            "وبتشتغل من غير نت.", 13f, 0xFF7F8FA6.toInt()).apply { setPadding(0, px(14), 0, 0) })
+            "وبتشتغل من غير نت.", 13f, Look.MUTED).apply { setPadding(0, px(14), 0, 0) })
     }
 
     private fun start(phrase: String) {

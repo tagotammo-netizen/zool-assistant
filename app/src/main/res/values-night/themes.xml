@@ -1,17 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Jarvis always uses its own dark look, in both light and night mode. -->
-    <style name="Base.Theme.Jarvis" parent="Theme.Material3.Dark.NoActionBar">
+    <!-- Zol has one look, bright enough to be read in the sun, in light and night mode alike. -->
+    <style name="Base.Theme.Jarvis" parent="Theme.Material3.Light.NoActionBar">
         <item name="colorPrimary">@color/primary</item>
         <item name="colorOnPrimary">@color/on_primary</item>
         <item name="colorPrimaryContainer">@color/primary_container</item>
         <item name="colorOnPrimaryContainer">@color/on_primary_container</item>
         <item name="colorSecondary">@color/primary</item>
         <item name="colorOnSecondary">@color/on_primary</item>
+        <item name="colorSecondaryContainer">@color/surface_high</item>
+        <item name="colorOnSecondaryContainer">@color/on_surface</item>
+        <item name="colorTertiary">@color/sunset</item>
+        <item name="colorOnTertiary">@color/white</item>
+        <item name="colorError">@color/danger</item>
         <item name="colorSurface">@color/surface</item>
         <item name="colorOnSurface">@color/on_surface</item>
+        <item name="colorSurfaceVariant">@color/bg</item>
         <item name="colorOnSurfaceVariant">@color/muted</item>
-        <item name="colorOutline">@color/outline</item>
+        <item name="colorSurfaceContainerLowest">@color/surface</item>
+        <item name="colorSurfaceContainerLow">@color/surface</item>
+        <item name="colorSurfaceContainer">@color/surface</item>
+        <item name="colorSurfaceContainerHigh">@color/surface</item>
+        <item name="colorSurfaceContainerHighest">@color/bg</item>
+        <item name="colorOutline">@color/muted</item>
+        <item name="colorOutlineVariant">@color/outline</item>
         <item name="android:colorBackground">@color/bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:fontFamily">@font/alexandria</item>
+        <item name="fontFamily">@font/alexandria</item>
     </style>
 
     <style name="Theme.Jarvis" parent="Base.Theme.Jarvis" />
