@@ -24,5 +24,13 @@ for m in list(re.finditer(r'FATAL EXCEPTION.*?(?=\n[^\n]*\bI/|\Z)', log, re.S))[
 a = [l for l in log.splitlines() if 'ANR in org.jarvis' in l][:6]
 if a: note('error', 'frozen', '\n'.join(a))
 PY
+# which app came to the front, and who asked for it
+grep -E 'ActivityTaskManager: START|ANR in|am_anr|Force finishing|has died|Displayed ' phone-out/logcat.txt | grep -vE 'gms|bugle' | cut -c1-230 > phone-out/fronts.txt
+python3 - <<'PY'
+l = open('phone-out/fronts.txt').read().splitlines()
+i = max([n for n, x in enumerate(l) if 'com.android.settings' in x and 'START' in x] or [len(l)])
+print('::notice title=fronts::' + '%0A'.join(x.replace('%', '%25') for x in l[max(0, i - 14):i + 6]))
+print('::notice title=stalls::' + '%0A'.join([x for x in l if 'ANR in' in x or 'has died' in x][:8]))
+PY
 grep -A12 -E 'FATAL EXCEPTION|ANR in org.jarvis' phone-out/logcat.txt | head -60
 grep -qE '^OK \(' phone-out/result.txt && ! grep -q 'ANR in org.jarvis' phone-out/logcat.txt
