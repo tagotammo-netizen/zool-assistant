@@ -3,7 +3,7 @@ package org.jarvis.assistant
 /** One understood command. The service decides how to carry it out. */
 sealed class Cmd {
     data class Global(val what: String) : Cmd()      // back, home, recents, notifications, lock, screenshot
-    data class Scroll(val down: Boolean) : Cmd()
+    data class Scroll(val down: Boolean, val far: Boolean = false) : Cmd()   // far: all the way
     data class Tap(val label: String) : Cmd()
     data class Type(val text: String) : Cmd()
     data class OpenApp(val name: String) : Cmd()
@@ -681,6 +681,8 @@ object Commands {
         if (after.isNotEmpty()) return after.joinToString(" ")
         val before = w.take(i).toMutableList()
         if (before.isNotEmpty() && normalize(before.last()) in setOf("يا", "hey", "هاي", "هي")) before.removeAt(before.size - 1)
+        // "افتح تطبيق زول": here Zol is what is to be opened, not who is called
+        if (before.map { normalize(it).trim() } in listOf(listOf("افتح"), listOf("افتح", "تطبيق"), listOf("افتح", "برنامج"), listOf("open"))) return text.trim()
         return before.joinToString(" ")
     }
 
@@ -782,6 +784,18 @@ object Commands {
     /** The person's own message, shown back by the chat app. */
     fun isSelf(sender: String): Boolean = sender.filter { it.isLetter() }.lowercase() in setOf("أنت", "انت", "إنت", "you", "أنا", "me")
 
+    /** "انزل لآخر الصفحة", "اطلع فوق خالص": all the way, not one screen. */
+    private fun farOf(text: String): Cmd? {
+        val w = words(text).map { normalize(it).trim() }.filter { it.isNotEmpty() }.dropWhile { it in FILLERS }
+        if (w.size !in 2..5) return null
+        val down = when (w[0]) { "انزل", "نزل", "نزلني", "امشي", "scroll" -> true; "اطلع", "طلع", "طلعني" -> false; else -> return null }
+        val rest = w.drop(1).filter { it !in setOf("لي", "تحت", "لتحت", "فوق", "لفوق", "في", "الصفحه", "صفحه", "القائمه", "القايمه", "الشاشه", "المحادثه", "بتاع", "بتاعت", "to", "the") }
+        val end = setOf("للاخر", "لاخر", "اخر", "الاخر", "للنهايه", "لنهايه", "النهايه", "نهايه", "خالص", "bottom", "end")
+        val start = setOf("للاول", "لاول", "اول", "الاول", "للبدايه", "لبدايه", "البدايه", "بدايه", "خالص", "top")
+        if (rest.isEmpty() || !rest.all { it in end || it in start }) return null
+        return Cmd.Scroll(if (w[0] == "scroll") rest.none { it == "top" } else down, far = true)
+    }
+
     private val MEDIA_THING = setOf("الفيديو", "فيديو", "الاغنيه", "الغنيه", "الموسيقي", "الغنا", "المقطع", "اليوتيوب")
 
     /** "وقف الفيديو" said twice must not start it again, so stop and go on are two commands and not one switch. */
@@ -816,6 +830,7 @@ object Commands {
             "افتح التطبيق السابق", "افتح التطبيق القبلو", "previous app", "last app" -> return Cmd.LastApp
         }
         mediaOf(text)?.let { return it }
+        farOf(text)?.let { return it }
         featureOf(text, sure = true)?.let { return it }
         if (Fun.calc(text) != null) return Cmd.Calc(text)
         teachOf(text)?.let { return it }

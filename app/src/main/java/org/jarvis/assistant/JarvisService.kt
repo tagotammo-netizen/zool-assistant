@@ -2851,6 +2851,7 @@ class JarvisService : AccessibilityService() {
 
     /** Silence now; the conversation stays. */
     private fun talkHushed() {
+        farRun++
         talkHeard.clear()
         talkVoice?.hush()
         heldAt = 0L; main.removeCallbacks(heldLate)
@@ -2943,7 +2944,7 @@ class JarvisService : AccessibilityService() {
     }
 
     private fun talkCommand(text: String) {
-        val clean = Commands.stripWake(text)?.takeIf { it.isNotBlank() } ?: text
+        val clean = if (Commands.wakeAtStart(text)) Commands.stripWake(text)?.takeIf { it.isNotBlank() } ?: text else text
         // the model writes proper commands: sentences taught for the person's own dialect must not change them
         val taught = Commands.userPhrases
         Commands.userPhrases = emptyMap()
@@ -4305,10 +4306,10 @@ class JarvisService : AccessibilityService() {
         hideMark()
         log("وكيل $agentStep: ${step.action} ${step.n} ${if (step.action == "type") "" else step.text}".trim())
         val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
-        val own = pkg == packageName
         when (step.action) {
             "tap" -> {
                 val node = agentNode(step.n) ?: run { agentGone(step.n); return }
+                val own = pkg == packageName && !(FeaturesActivity.shown && Features.free(agentLabels[step.n - 1]))
                 // a button without a name is known by what the model sees on the picture; the same rules hold for that word
                 val label = agentLabels[step.n - 1].ifEmpty { AgentGuard.oneLine(step.text).take(60) }
                 fun go() {
@@ -4325,6 +4326,7 @@ class JarvisService : AccessibilityService() {
                 agentAsk(t("أضغط على «${label.ifBlank { "زر ما ليهو اسم، رقم ${step.n}" }}» في ${appName(pkg)}؟$wrote نعم أو لا.", "Press \"$label\" in ${appName(pkg)}?$wrote Yes or no.")) { go() }
             }
             "type" -> {
+                val own = pkg == packageName
                 val node = agentNode(step.n) ?: run { agentGone(step.n); return }
                 if (!node.isEditable) { agentDone.add("type ${step.n}: not an edit field"); agentNext(300); return }
                 fun go() {
@@ -4345,9 +4347,19 @@ class JarvisService : AccessibilityService() {
                         "This is a secret field; I do not fill it by myself. Fill it, then ask me for the rest."))
                 }
             }
-            "scroll" -> agentDo("scrolled ${step.direction}", "scroll ${step.direction}",
+            "scroll" -> if (step.direction in setOf("bottom", "top")) {
+                val run = agentRun
+                agentSteps = null
+                scrollFar(step.direction == "bottom") { times, end ->
+                    if (run == agentRun && agentOn) {
+                        agentDone.add(if (end) "scrolled to the ${step.direction}, it ends here" else "scrolled $times screens, there is more")
+                        agentTick()
+                    }
+                }
+            } else agentDo("scrolled ${step.direction}", "scroll ${step.direction}",
                 Macros.Step("say", text = if (step.direction == "up") "اطلع" else "انزل")) { swipe(step.direction != "up") }
             "tap_xy" -> {
+                val own = pkg == packageName
                 val area = screenBounds()                // the picture is of the whole screen
                 val x = area.left + step.x * area.width() / 1000
                 val y = area.top + step.y * area.height() / 1000
@@ -4474,7 +4486,7 @@ class JarvisService : AccessibilityService() {
     private fun pointerWords(step: Agent.Step, label: String) = when (step.action) {
         "tap", "tap_xy" -> "ضغطت: ${AgentGuard.oneLine(label.ifBlank { step.text }.ifBlank { "زر بدون اسم" }).take(24)}"
         "type" -> "كتبت في: ${AgentGuard.oneLine(label).take(18)}"
-        "scroll" -> if (step.direction == "up") "طلّعت الشاشة" else "نزّلت الشاشة"
+        "scroll" -> when (step.direction) { "up" -> "طلّعت الشاشة"; "top" -> "طلعت للأول"; "bottom" -> "نزلت للآخر"; else -> "نزّلت الشاشة" }
         "back" -> "رجعت"
         "home" -> "الرئيسية"
         "open" -> "فتحت: ${step.text.take(20)}"
@@ -4752,6 +4764,7 @@ class JarvisService : AccessibilityService() {
 
     /** Run what was said (after the wake word) or typed in the app. */
     fun handleText(text: String) {
+        farRun++                                          // a long scroll stops at any word
         if (text.isNotBlank()) markActive()
         Commands.userDict = Commands.parseDict(prefs.getString("dialect", "").orEmpty())
         Commands.userPhrases = Commands.parsePhrases(prefs.getString("phrases", "").orEmpty())
@@ -6201,7 +6214,11 @@ class JarvisService : AccessibilityService() {
                 }
                 if (action != -1 && performGlobalAction(action)) ok else t("لم أستطع.", "I could not do that.")
             }
-            is Cmd.Scroll -> { if (pc?.connected == true) pc?.scroll(if (c.down) -4 else 4) else swipe(c.down); ok }
+            is Cmd.Scroll -> if (c.far && pc?.connected != true) {
+                scrollFar(c.down) { _, end -> respond(if (!end) t("مشيت كتير ولسه في باقي. قولها تاني لو داير أواصل.", "There is still more. Say it again to go on.")
+                    else if (c.down) t("وصلت الآخر.", "This is the end.") else t("وصلت الأول.", "This is the top.")) }
+                ""
+            } else { if (pc?.connected == true) pc?.scroll(if (c.down) -4 else 4) else swipe(c.down); ok }
             is Cmd.Numbers -> if (c.show) showNumbers() else { hideNumbers(); ok }
             is Cmd.Tap -> when {
                 number != null && gridView != null -> gridPick(number)
@@ -6459,6 +6476,29 @@ class JarvisService : AccessibilityService() {
     private fun gesture(path: Path, durationMs: Long) {
         dispatchGesture(GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs)).build(), null, null)
+    }
+
+    private var farRun = 0
+
+    /** Screen after screen until nothing moves any more, 15 at most. [done]: how many, and whether the end was reached. */
+    private fun scrollFar(down: Boolean, done: (Int, Boolean) -> Unit) {
+        val run = ++farRun
+        fun next(times: Int, still: Int) {
+            if (run != farRun) return
+            val before = screenPrint(true)
+            swipe(down)
+            main.postDelayed({
+                if (run == farRun) {
+                    val same = screenPrint(true) == before
+                    when {
+                        same && still >= 1 -> done(times, true)       // twice, or a slow page would pass for the end
+                        times >= 15 -> done(times, false)
+                        else -> next(if (same) times else times + 1, if (same) still + 1 else 0)
+                    }
+                }
+            }, 750)
+        }
+        next(0, 0)
     }
 
     private fun swipe(down: Boolean) {

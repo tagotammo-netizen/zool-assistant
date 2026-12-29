@@ -20,7 +20,7 @@ object Agent {
         Answer with ONE JSON object and nothing else, using exactly one of these actions:
         {"action":"tap","n":<number>}                  press an element
         {"action":"type","n":<number>,"text":"..."}   write text into an edit element
-        {"action":"scroll","direction":"down|up"}
+        {"action":"scroll","direction":"down|up|bottom|top"}   bottom and top go all the way
         {"action":"open","text":"<app name as the user would say it>"}
         {"action":"back"} | {"action":"home"} | {"action":"wait"}
         {"action":"say","text":"..."}                 tell the user something and stop (also use it to ask a question)

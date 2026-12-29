@@ -49,10 +49,17 @@ class FeaturesActivity : AppCompatActivity() {
         Features.ALL.firstOrNull { it.title == title }?.let { tile -> list.post { if (!isFinishing) press(tile) } }
     }
 
-    companion object { const val EXTRA_PRESS = "press" }
+    companion object {
+        const val EXTRA_PRESS = "press"
+        /** This screen is in front, and not the settings. */
+        @Volatile var shown = false
+    }
+
+    override fun onPause() { shown = false; super.onPause() }
 
     override fun onResume() {
         super.onResume()
+        shown = true
         render()
     }
 

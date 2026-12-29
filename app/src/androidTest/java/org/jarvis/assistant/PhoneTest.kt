@@ -423,6 +423,30 @@ class PhoneTest {
         prefs.edit().remove("gemini_key").putBoolean("stt_cloud", false).commit()
     }
 
+    /** From his report: to the end in one order, and a list of features opened without a question. */
+    @Test fun h795_toTheEndAndTheLists() {
+        val g = Google { if ("\"setup\"" in it) listOf("""{"setupComplete":{}}""") else emptyList() }
+        JarvisService.testServer = g.server.localPort
+        prefs.edit().putString("gemini_key", "AIzaSyTestTestTestTestTestTestTestTestT").putBoolean("ai_gemini", true).putBoolean("ai_screen", true).commit()
+        open(FeaturesActivity::class.java); SystemClock.sleep(800)
+        say("المحادثة الحية", 500)
+        wait("It did not begin", 20_000) { history().any { it.contains("بدت") } }
+        fun answer(id: String): String { wait("No answer to $id", 24_000) { g.seen.any { "toolResponse" in it && "\"$id\"" in it } }; return g.seen.first { "toolResponse" in it && "\"$id\"" in it } }
+        val end = answer(g.ask("act", """{"action":"scroll","direction":"bottom"}"""))
+        assertTrue(end, "it ends here" in end)
+        val n = Regex("(\\d+)\\. \\[button\\] الإعداد والصيانة").find(end)?.groupValues?.get(1)
+        assertNotNull("the last list is on the screen: $end", n)
+        val list = answer(g.ask("act", """{"action":"tap","n":$n}"""))
+        assertTrue("opened at once: $list", "WAITING" !in list && "تقرير مشكلة" in list)
+        answer(g.ask("act", """{"action":"back"}"""))
+        answer(g.ask("command", """{"text":"افتح تطبيق زول"}""")).let { assertTrue(it, "This was done" in it && "no such command" !in it) }
+        g.heard("اقفل المحادثة")
+        wait("It did not end", 5_000) { "المحادثة" !in JarvisService.instance!!.running() }
+        JarvisService.testServer = null
+        prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").commit()
+        healthy("to the end")
+    }
+
     /** Reading the screen stops at a word, and Zol is ready at once. */
     @Test fun h8_readingStops() {
         open(FeaturesActivity::class.java); SystemClock.sleep(800)

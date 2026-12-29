@@ -179,7 +179,7 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
             tool("act", "One step on the screen, using a number from the newest list. Gives back what changed and the new list.",
                 "action" to "tap, type, scroll, back, home, open, wait, or tap_xy for something on the picture that has no number", "n" to "the element's number, for tap and type",
                 "text" to "the words for type; the app's name for open; for tap_xy, or an element with no name: what it is, as you see it on the picture",
-                "x" to "for tap_xy: 0 (left) to 1000 (right)", "y" to "for tap_xy: 0 (top) to 1000 (bottom)", "direction" to "up or down, for scroll", need = listOf("action")),
+                "x" to "for tap_xy: 0 (left) to 1000 (right)", "y" to "for tap_xy: 0 (top) to 1000 (bottom)", "direction" to "for scroll: down or up (one screen), bottom or top (all the way, in one step)", need = listOf("action")),
             tool("point", "Show the person where something is, without pressing it: a ring around it and your words beside it. Always use it when they ask where something is or how to do something (وين، كيف، وريني، علّمني): look, then point, one step at a time.",
                 "n" to "the element's number from the newest list", "text" to "two to six words, such as: اضغط هنا", need = listOf("n", "text")),
             tool("confirm", "After a tool said WAITING and you asked the person: call this as soon as they answered. Zol checks their own words, and does it only after a clear yes."),

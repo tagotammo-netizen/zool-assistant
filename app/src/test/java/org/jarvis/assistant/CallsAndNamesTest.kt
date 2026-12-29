@@ -34,4 +34,22 @@ class CallsAndNamesTest {
         assertNull("another person", Commands.soundsLike("محمد", "Ahmed")); assertTrue(Commands.soundsLike("احمد", "Ahmed")!! < (Commands.soundsLike("احمد", "Mohamed") ?: 9))
         assertNotNull(Commands.soundsLike("فاطمة", "Fatima")); assertNull(Commands.soundsLike("نفوه", "Nada")); assertNull(Commands.soundsLike("سارة", "Omar")); assertNull(Commands.soundsLike("نفوه", "نوف"))
     }
+
+    @Test fun openingZolHimself() {
+        for (x in listOf("افتح تطبيق زول", "افتح زول", "يا زول افتح تطبيق زول", "زول افتح زول"))
+            assertEquals(x, Cmd.OpenApp("زول"), Commands.parse(Commands.stripWake(x) ?: x))
+        assertEquals("كم الساعة", Commands.stripWake("كم الساعة يا زول"))
+    }
+
+    @Test fun allTheWay() {
+        for (x in listOf("انزل تحت للنهاية", "انزل لآخر الصفحة", "انزل للآخر", "انزل تحت خالص")) assertEquals(x, Cmd.Scroll(true, true), Commands.parse(x))
+        for (x in listOf("اطلع لأول الصفحة", "اطلع فوق خالص", "اطلع للبداية")) assertEquals(x, Cmd.Scroll(false, true), Commands.parse(x))
+        assertEquals(Cmd.Scroll(true), Commands.parse("انزل")); assertEquals(Cmd.Scroll(true), Commands.parse("انزل تحت")); assertEquals(Cmd.Global("home"), Commands.parse("اطلع من التطبيق"))
+    }
+
+    @Test fun featureButtonsNeedNoYesButTheSettingsDo() {
+        assertTrue(Features.free("الإعداد والصيانة. المعالج، التحديث، المشاكل")); assertTrue(Features.free("🐞  تقرير مشكلة"))
+        assertFalse("it asks before an emergency", Features.free("طوارئ. اتصال وتنبيه عاجل")); assertFalse(Features.free("أبلغ المرافق. رسالة إنك محتاجو"))
+        assertFalse(Features.free("أسمح بإرسال نص الشاشة")); assertFalse(Features.free(""))
+    }
 }

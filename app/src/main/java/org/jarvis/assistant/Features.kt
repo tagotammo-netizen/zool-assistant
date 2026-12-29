@@ -111,6 +111,15 @@ object Features {
 
     private fun near(a: String, b: String): Boolean = a == b || (a.length >= 4 && b.length >= 4 && Commands.distance(a, b) <= 1)
 
+    /**
+     * A button of the features screen that may be pressed in a conversation without asking: the same thing happens at once
+     * when it is said. The ones that ask by themselves, and everything in the settings, still wait for a yes.
+     */
+    fun free(label: String): Boolean {
+        val l = Commands.normalize(label.substringBefore('.').substringBefore('\n')).trim().split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+        return l == "رجوع" || ALL.any { t -> !t.confirm && Commands.normalize(t.title).trim().split(' ').filter { it.isNotEmpty() }.joinToString(" ") == l }
+    }
+
     /** The feature with exactly this title. The lists come last, so a feature is preferred to the list it is in. */
     fun titled(spoken: String): Tile? = key(spoken).let { k -> if (k.isEmpty()) null else ALL.sortedBy { it.sub.isNotEmpty() }.firstOrNull { key(it.title) == k } }
 
