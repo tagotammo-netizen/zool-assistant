@@ -206,6 +206,8 @@ class JarvisService : AccessibilityService() {
         Commands.setWake(prefs.getString("wake_word", "زول"))
         usePrayerPlace()
         cleanLessons()
+        // "my voice only" refused its owner too often: off for everyone who had it on. "زول اسمع صوتي بس" brings it back.
+        if (!prefs.getBoolean("voice_lock_reset", false)) prefs.edit().putBoolean("voiceprint_on", false).putBoolean("voice_lock_reset", true).apply()
         initVoice()
         Thread { OfflinePack.copyDetector(this, offlineEar.dir()); OfflinePack.removeOld(this) }.start()
         main.postDelayed(habitTick, 60_000)
@@ -670,7 +672,7 @@ class JarvisService : AccessibilityService() {
 
     private var silencedTries = 0
 
-    private fun newEar() = MicGate({ main.post { gateSession() } }, { pcm -> cloudHeard(pcm) }, { main.post { earSilenced() } },
+    private fun newEar() = MicGate({ main.post { gateSession() } }, { sound -> cloudHeard(sound) }, { main.post { earSilenced() } },
         { session -> androidSilences(session) }, voiceDetector())
         .also { it.source = MicSources.order(prefs.getInt("ear_source", MicSources.CALL), silencedTries) }
 
@@ -709,6 +711,7 @@ class JarvisService : AccessibilityService() {
      */
     private fun earSilenced() {
         silencedTries++
+        if (micSilentSince == 0L) micSilentSince = SystemClock.elapsedRealtime()
         ear?.stop()
         ear = null
         if (silencedTries < MicSources.ALL.size) {
@@ -720,7 +723,7 @@ class JarvisService : AccessibilityService() {
             "(YOYO أو «Hey Google»: اقفل الاستماع بتاعو)، أو زول ما مسموح ليهو يسمع في الخلفية " +
             "(اقفل خدمة زول وافتحها تاني، واتأكد إنو إشعار «أستمع» ظاهر).")
         silencedTries = 0
-        main.postDelayed({ if (listening) listenOnce() }, 60_000)
+        main.postDelayed({ if (listening) listenOnce() }, 15_000)
     }
 
     /**
@@ -826,6 +829,37 @@ class JarvisService : AccessibilityService() {
         }
     }
 
+    @Volatile private var micSilentSince = 0L
+
+    /**
+     * What the listening is really doing now, for the home screen: null when sound is reaching Zol and it waits for
+     * words, or what keeps it from hearing. "I am listening" is never shown while it is not true.
+     */
+    fun hearing(): String? {
+        val now = SystemClock.elapsedRealtime()
+        val e = ear
+        if (e != null && e.active && e.peak > 1.0) micSilentSince = 0L
+        return when {
+            !listening -> "الاستماع متوقف"
+            tts?.isSpeaking == true || clipPlayer != null -> "بتكلم… استنى لمن أخلص"
+            cloudBusy -> "سامعك… بكتب كلامك"
+            micSilentSince != 0L -> "المايك ما واصل لزول: في تطبيق تاني ماسكو، أو أندرويد مانعو"
+            useOfflineEar() -> null
+            now < noStartBefore -> "محرك Google رافض الطلبات، بستنى شوية"
+            (cloudStt() || useGate()) && (e == null || !e.active || e.muted || now - e.lastFrame > 2_000) -> "بفتح المايك…"
+            else -> null
+        }
+    }
+
+    /** How loud it is at the microphone just now, 0 to 5. */
+    fun loudness(): Int = ((Math.log((ear?.peak ?: 0.0).coerceAtLeast(1.0) / 15.0) / Math.log(2.5)).toInt() + 1).coerceIn(0, 5)
+
+    /** The microphone stays shut only while Zol talks: the end of a sentence that was cut off is not always reported. */
+    private fun unstickMic() {
+        val e = ear ?: return
+        if (listening && e.active && e.muted && tts?.isSpeaking != true && clipPlayer == null && findPlayer == null && recorder == null) resume(100)
+    }
+
     /** For the status screen: is sound reaching Zol's own ear? */
     fun micState(): String = when {
         !listening -> "الاستماع مقفول"
@@ -841,8 +875,8 @@ class JarvisService : AccessibilityService() {
     private var cloudSttUntil = 0L               // Google's recogniser refused: Gemini listens for a while
     private val geminiEar by lazy { GeminiEar() }
     private val cloudLock = Any()
-    private var cloudBusy = false
-    private var cloudNext: ByteArray? = null     // said while the sentence before it was still being written down
+    @Volatile private var cloudBusy = false
+    private var cloudNext: Sound? = null     // said while the sentence before it was still being written down
     @Volatile private var cloudQuietUntil = 0L   // the free limit was reached: wait a little
 
     private fun cloudSttReady() = geminiKey().isNotBlank()
@@ -869,8 +903,8 @@ class JarvisService : AccessibilityService() {
         lastActivity = SystemClock.elapsedRealtime()
     }
 
-    /** A recorded sentence (from the ear's thread). One at a time; the newest one said meanwhile waits its turn. */
-    private fun cloudHeard(pcm: ByteArray) {
+    /** A sentence that starts now (from the ear's thread). One at a time; the newest one said meanwhile waits its turn. */
+    private fun cloudHeard(pcm: Sound) {
         if (!listening) return
         if (!online()) {                          // no internet: the offline ear, when its files are on the phone
             main.post { if (!netTrouble()) cloudLog("النت قاطع. نزّل «الاستماع بدون نت» عشان زول يسمعك من غير نت.") }
@@ -882,7 +916,7 @@ class JarvisService : AccessibilityService() {
             cloudBusy = true
         }
         Thread {
-            var sound: ByteArray? = pcm
+            var sound: Sound? = pcm
             while (sound != null) {
                 try { cloudSentence(sound) } catch (e: Exception) { cloudLog("مشكلة في الاستماع: ${e.message}") }
                 sound = synchronized(cloudLock) { cloudNext.also { cloudNext = null; if (it == null) cloudBusy = false } }
@@ -890,15 +924,16 @@ class JarvisService : AccessibilityService() {
         }.start()
     }
 
-    private fun cloudSentence(pcm: ByteArray) {
-        // whose voice: when the person taught Zol their voice, someone else's sentence is not a command
-        val other = voiceprint.on() && voiceprint.embed(pcm)?.let { v ->
+    private fun cloudSentence(sound: Sound) {
+        val text = geminiHear(sound)
+        // whose voice: only when the person asked for "my voice only"
+        val other = !text.isNullOrBlank() && voiceprint.on() && voiceprint.embed(sound.bytes())?.let { v ->
             voiceprint.enrolled()?.let { Speaker.cosine(v, it) < Speaker.SAME } } == true
-        val text = geminiHear(pcm)
         main.post {
             lastActivity = SystemClock.elapsedRealtime()
             if (text.isNullOrBlank() || !listening) return@post
-            if (other && !Commands.isEmergency(text)) { otherVoice(text); resume(200); return@post }
+            // "listen to anyone" always works: the lock must be possible to open when it does not know the voice
+            if (other && !Commands.isEmergency(text) && Commands.stripWake(text)?.let { Commands.parse(it) } != Cmd.VoicePrint("off")) { otherVoice(text); resume(200); return@post }
             processResults(listOf(text))
         }
     }
@@ -908,15 +943,24 @@ class JarvisService : AccessibilityService() {
         prefs.getString("aliases", "").orEmpty().lines().flatMap { it.split('=') } +
             prefs.getString("pro_people", "").orEmpty().split('\n', ',', '،') + devices().keys + Commands.userDict.keys
 
-    private fun geminiHear(pcm: ByteArray): String? = try {
+    private fun geminiHear(sound: Sound): String? = try {
         // Arabic (Egypt) is the only Arabic Google lists for this model, and the nearest to Sudanese
         val langs = if (translating) emptyList() else if (listenLang() == "en") listOf("en-US") else listOf("ar-EG")
-        cleanHeard(geminiEar.transcribe(geminiKey(), pcm, langs, Vocabulary.of(Commands.wakeWord, taughtWords())))
+        cleanHeard(geminiEar.transcribe(geminiKey(), sound, langs, Vocabulary.of(Commands.wakeWord, taughtWords())))
             .also { main.post { cloudFailures = 0 } }
     } catch (e: GeminiEar.Refused) {
         if (e.busy) {
-            cloudQuietUntil = SystemClock.elapsedRealtime() + 20_000
-            cloudLog("Gemini مزحوم أو وصلت الحد المجاني. بحاول تاني بعد شوية.")
+            main.post {
+                if (SpeechRecognizer.isRecognitionAvailable(this)) {       // never deaf: Google's recogniser takes over meanwhile
+                    cloudSttUntil = 0L
+                    cloudOffUntil = SystemClock.elapsedRealtime() + 60_000
+                    cloudLog("Gemini مزحوم أو وصلت الحد المجاني. بسمع عن طريق محرك Google لمدة دقيقة.")
+                    if (listening) { ear?.captureMode = false; resume(200) }
+                } else {
+                    cloudQuietUntil = SystemClock.elapsedRealtime() + 20_000
+                    cloudLog("Gemini مزحوم أو وصلت الحد المجاني. بحاول تاني بعد 20 ثانية.")
+                }
+            }
         } else main.post { cloudTrouble("Gemini رفض: ${e.reason.take(140)}" + if (e.keyWrong) " (راجع المفتاح)" else "") }
         null
     } catch (e: Exception) {
@@ -924,11 +968,11 @@ class JarvisService : AccessibilityService() {
         null
     }
 
-    /** Three failures in a row: back to the phone's own recogniser for ten minutes, then Gemini is tried again. */
+    /** Two failures in a row: back to the phone's own recogniser for ten minutes, then Gemini is tried again. */
     private fun cloudTrouble(why: String) {
         cloudFailures++
         cloudLog(why)
-        if (cloudFailures < 3) return
+        if (cloudFailures < 2) return
         cloudFailures = 0
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { cloudQuietUntil = SystemClock.elapsedRealtime() + 30_000; return }   // nothing to go back to
         cloudSttUntil = 0L
@@ -1227,7 +1271,7 @@ class JarvisService : AccessibilityService() {
                     voices.size < 3 || avg == null -> respond(t("ما قدرت أسمع صوتك كويس. جرّب تاني في مكان هادي.", "Could not hear you well; try again."))
                     !Speaker.consistent(voices) -> respond(t("الجمل التلاتة ما طلعت بنفس الصوت (يمكن في زول اتكلم معاك). جرّب تاني براك.",
                         "The three did not sound like one voice; try again alone."))
-                    else -> { voiceprint.save(avg); respond(t("عرفت صوتك. هسع بنفذ أوامرك إنت بس، إلا الطوارئ من أي زول.",
+                    else -> { voiceprint.save(avg); respond(t("عرفت صوتك. هسع بنفذ أوامرك إنت بس، إلا الطوارئ من أي زول. لو عايز ترجع: زول اسمع كل الناس.",
                         "I know your voice now; only you can give commands (anyone for emergencies).")) }
                 }
                 if (wasListening) listenAgainIn(3_000)
@@ -2413,7 +2457,7 @@ class JarvisService : AccessibilityService() {
 
     private var stopButton: TextView? = null
     private val stopButtonTick = object : Runnable {
-        override fun run() { refreshStopButton(); main.postDelayed(this, 1_500) }
+        override fun run() { refreshStopButton(); unstickMic(); main.postDelayed(this, 1_500) }
     }
 
     /**
@@ -5011,6 +5055,7 @@ class JarvisService : AccessibilityService() {
                     resume(300); if (reading) scheduleReadAdvance()
                     main.post { if (tts?.isSpeaking != true) quran?.duck(false) }
                 }
+                override fun onStop(utteranceId: String?, interrupted: Boolean) { resume(300) }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) { resume(300) }
             })

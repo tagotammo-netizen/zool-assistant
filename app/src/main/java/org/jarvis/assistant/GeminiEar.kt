@@ -10,6 +10,37 @@ import java.util.Base64
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
+/** One sentence while it is being said: the microphone adds to it, the sender takes from it, and it can be read again. */
+class Sound {
+    private var buf = ByteArray(16_000 * 2 * 4)
+    private var size = 0
+    private var ended = false
+
+    @Synchronized fun add(data: ByteArray, n: Int = data.size) {
+        if (ended) return
+        if (size + n > buf.size) buf = buf.copyOf(maxOf(buf.size * 2, size + n))
+        System.arraycopy(data, 0, buf, size, n); size += n
+        (this as Object).notifyAll()
+    }
+
+    @Synchronized fun end() { ended = true; (this as Object).notifyAll() }
+
+    @Synchronized fun bytes(): ByteArray = buf.copyOf(size)
+
+    /** The next [n] bytes from [at], waiting for them; fewer at the end, null when there is no more. */
+    @Synchronized fun read(at: Int, n: Int): ByteArray? {
+        val until = System.nanoTime() + 3_000_000_000L       // the microphone went away in the middle: that is the end
+        while (!ended && size - at < n) {
+            val left = (until - System.nanoTime()) / 1_000_000
+            if (left <= 0) break
+            (this as Object).wait(left)
+        }
+        return if (at >= size) null else buf.copyOfRange(at, minOf(size, at + n))
+    }
+
+    companion object { fun of(pcm: ByteArray) = Sound().apply { add(pcm); end() } }
+}
+
 /**
  * Listening with Google's speech model over the Gemini Live API. The ear cuts out one sentence on the phone and only
  * that sentence is sent. The connection stays open between sentences, so only the first one waits for it, and the
@@ -31,12 +62,16 @@ class GeminiEar(private val host: String = "generativelanguage.googleapis.com", 
     private var model = 0
 
     /** What was said in 16 kHz mono 16-bit [pcm]; empty when no words were heard. Blocking: never on the main thread. */
+    fun transcribe(key: String, pcm: ByteArray, langs: List<String>, vocabulary: List<String>): String =
+        transcribe(key, Sound.of(pcm), langs, vocabulary)
+
+    /** The same while the person still talks: the sound goes out as it comes, so the words are there soon after the last one. */
     @Synchronized
-    fun transcribe(key: String, pcm: ByteArray, langs: List<String>, vocabulary: List<String>): String {
+    fun transcribe(key: String, sound: Sound, langs: List<String>, vocabulary: List<String>): String {
         while (true) {
             val fresh = ws == null
             try {
-                return once(key, pcm, langs, vocabulary)
+                return once(key, sound, langs, vocabulary)
             } catch (e: Refused) {
                 close()
                 if (e.modelGone && model < MODELS.size - 1) { model++; continue }
@@ -83,23 +118,26 @@ class GeminiEar(private val host: String = "generativelanguage.googleapis.com", 
         }
     }
 
-    private fun once(key: String, pcm: ByteArray, langs: List<String>, vocabulary: List<String>): String {
+    private fun once(key: String, sound: Sound, langs: List<String>, vocabulary: List<String>): String {
         val w = session(key, langs, vocabulary)
+        while (w.receive(1) != null) {}                       // what came late belongs to the sentence before
         w.send("""{"realtimeInput":{"activityStart":{}}}""")
         var at = 0
-        while (at < pcm.size) {
-            val n = minOf(4096, pcm.size - at)
-            w.send("""{"realtimeInput":{"audio":{"data":"${Base64.getEncoder().encodeToString(pcm.copyOfRange(at, at + n))}","mimeType":"audio/pcm;rate=16000"}}}""")
-            at += n
+        while (true) {
+            val piece = sound.read(at, 4096) ?: break
+            w.send("""{"realtimeInput":{"audio":{"data":"${Base64.getEncoder().encodeToString(piece)}","mimeType":"audio/pcm;rate=16000"}}}""")
+            at += piece.size
         }
         w.send("""{"realtimeInput":{"activityEnd":{}}}""")
         val text = StringBuilder()
-        val end = System.nanoTime() + 9_000_000_000L
+        // a noise gets no answer at all: do not keep the person waiting for it. Once words are on the way, wait longer.
+        var end = System.nanoTime() + QUIET_MS * 1_000_000L
         while (true) {
             val left = ((end - System.nanoTime()) / 1_000_000).toInt()
             // the words are here but not the end of the turn: a short wait for more, no longer
-            val m = if (left <= 0) null else w.receive(if (text.isBlank()) left else minOf(left, 700))
-            if (m == null) { close(); break }                         // what still comes would be mixed into the next sentence
+            val m = if (left <= 0) null else w.receive(if (text.isBlank()) left else minOf(left, 400))
+            if (m == null) { if (text.isBlank()) close(); break }
+            if (m.contains("nterimInputTranscription")) end = maxOf(end, System.nanoTime() + 6_000_000_000L)
             finalText(m)?.let { text.append(it) }
             if (turnOver(m)) break
         }
@@ -110,6 +148,7 @@ class GeminiEar(private val host: String = "generativelanguage.googleapis.com", 
         /** The newest first; the next one is tried when Google says a model does not exist. */
         val MODELS = listOf("gemini-transcribe-live-1", "gemini-3.5-transcribe-live")
         private const val PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
+        const val QUIET_MS = 4_000L
         private const val MAX_SESSION_NS = 9 * 60 * 1_000_000_000L       // Google ends a session after ten minutes
 
         fun setup(model: String, langs: List<String>, vocabulary: List<String>): String =

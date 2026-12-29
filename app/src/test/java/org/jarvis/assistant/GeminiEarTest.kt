@@ -94,6 +94,53 @@ class GeminiEarTest {
         assertTrue((System.nanoTime() - t) / 1_000_000 < 3_000)
     }
 
+    @Test fun soundGoesOutWhileThePersonStillTalks() {
+        val f = Fake { _, m -> answer(m, "زول كم الساعة") }
+        val sound = Sound()
+        val got = java.util.concurrent.CompletableFuture<Pair<String, Long>>()
+        thread { got.complete(f.ear.transcribe("k", sound, emptyList(), emptyList()) to System.nanoTime()) }
+        repeat(10) { sound.add(ByteArray(4096)); Thread.sleep(40) }
+        assertTrue("sent before the end: ${f.seen.size}", f.seen.count { it.contains("audio/pcm;rate=16000") } >= 7)
+        val end = System.nanoTime(); sound.end()
+        val (text, at) = got.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals("زول كم الساعة", text)
+        assertTrue("the answer took ${(at - end) / 1_000_000} ms", (at - end) / 1_000_000 < 700)
+    }
+
+    @Test fun aDeadConnectionLosesNothingOfASentenceBeingSaid() {
+        var starts = 0
+        val f = Fake { _, m -> if (m.contains("activityStart") && ++starts == 2) null else answer(m, "تمام") }
+        val ear = f.ear
+        ear.transcribe("k", ByteArray(2000), emptyList(), emptyList())
+        val sound = Sound()
+        thread { repeat(5) { sound.add(ByteArray(4096)); Thread.sleep(30) }; sound.end() }
+        assertEquals("تمام", ear.transcribe("k", sound, emptyList(), emptyList()))
+        assertTrue(f.seen.count { it.contains("audio/pcm;rate=16000") } >= 6)
+    }
+
+    @Test fun aNoiseDoesNotBlockTheNextSentence() {
+        val f = Fake { _, m -> if (m.contains("\"setup\"")) listOf(ready) else emptyList() }
+        val t = System.nanoTime()
+        assertEquals("", f.ear.transcribe("k", ByteArray(2000), emptyList(), emptyList()))
+        assertTrue((System.nanoTime() - t) / 1_000_000 < GeminiEar.QUIET_MS + 1_000)
+    }
+
+    @Test fun wordsWithoutAnEndKeepTheConnection() {
+        val f = Fake { _, m -> answer(m, "نعم").filter { !it.contains("turnComplete") } }
+        val ear = f.ear
+        repeat(3) { assertEquals("نعم", ear.transcribe("k", ByteArray(2000), emptyList(), emptyList())) }
+        assertEquals(1, f.connections)
+    }
+
+    @Test fun aSentenceThatStartsInAGapIsNotMissed() {
+        val v = VoiceStart()
+        assertFalse(v.feed(false, 50.0))
+        assertFalse("the detector woke in a gap", v.feed(true, 1.0))
+        assertTrue("the next sound starts it", v.feed(true, 60.0))
+        assertFalse("once only", v.feed(true, 60.0))
+        v.feed(false, 1.0); assertTrue(v.feed(true, 60.0))
+    }
+
     @Test fun messages() {
         assertNull(GeminiEar.finalText("""{"serverContent":{"interimInputTranscription":{"text":"زول"}}}"""))
         assertEquals("قال \"تمام\"", GeminiEar.finalText("""{"serverContent": {"inputTranscription": {"languageCode":"ar","text": "قال \"\u062a\u0645\u0627\u0645\""}}}"""))

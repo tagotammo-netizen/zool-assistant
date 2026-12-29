@@ -1064,6 +1064,19 @@ class MainActivity : AppCompatActivity() {
         renderLearn()
         renderDiag()
         if (on && !pulsing) { pulsing = true; pulse() } else if (!on) pulsing = false
+        if (on) ui.postDelayed(live, 500)
+    }
+
+    /** While listening, twice a second: what the microphone is really doing, and how loud it hears. */
+    private val live = object : Runnable {
+        override fun run() {
+            val s = JarvisService.instance?.takeIf { it.listening } ?: return
+            val why = s.hearing()
+            if (s.awake && why == null) status.text = "نعم؟ تفضل بالأمر" else status.text = why ?: "أستمع إليك"
+            val n = s.loudness()
+            statusChip.text = if (why == null) "صوتك: " + "▮".repeat(n) + "▯".repeat(5 - n) else "لحظة"
+            ui.postDelayed(this, 500)
+        }
     }
 
     // ---- commands guide (folded card on the home screen)

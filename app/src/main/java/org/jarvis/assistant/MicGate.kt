@@ -15,7 +15,8 @@ import java.io.OutputStream
  */
 class MicGate(
     private val onSpeech: () -> Unit,
-    private val onUtterance: (ByteArray) -> Unit = {},
+    /** A sentence starts; its sound is added to it while it is said. */
+    private val onSentence: (Sound) -> Unit = {},
     private val onSilenced: () -> Unit = {},
     /** Android says it is giving this recording silence (another app has the microphone). */
     private val androidSilenced: (session: Int) -> Boolean = { false },
@@ -75,7 +76,8 @@ class MicGate(
 
     /** Record whole sentences here instead of feeding a recogniser (for transcription in the cloud). */
     @Volatile var captureMode = false
-    private var capture: java.io.ByteArrayOutputStream? = null
+    private var capture: Sound? = null
+    private val voiceStart = VoiceStart()
     private var captureStart = 0L
     private var quietSince = -1L
     private var wasQuiet = false
@@ -105,6 +107,8 @@ class MicGate(
 
     fun stop() {
         running = false
+        capture?.end()
+        capture = null
         detach()
         thread?.join(300)
         thread = null
@@ -175,8 +179,10 @@ class MicGate(
                     if (androidSilenced(r.audioSessionId)) { silenced = true; onSilenced() } else zeroSince = now
                 }
             } else { zeroSince = -1L; silenced = false }
-            val wasSpeaking = voice?.speaking == true
-            if (voice != null && !(muted || now < quietUntil)) try { voice.feed(buf, n) } catch (_: Throwable) {}
+            if (voice != null && !(muted || now < quietUntil)) try {
+                // a very quiet microphone is made louder for the detector too, or it misses half of what is said
+                voice.feed(if (gain > 1.5) buf.copyOf(n).also { SpeechGate.amplify(it, n, gain) } else buf, n)
+            } catch (_: Throwable) {}
             val out = sink
             if (out != null) {
                 if (now > sinkUntil) { detach(); continue }
@@ -190,7 +196,7 @@ class MicGate(
                 val level = heard
                 val loud = buf.copyOf(n)
                 SpeechGate.amplify(loud, n, gain)      // a quiet microphone is made loud enough to understand
-                rec.write(loud, 0, n)
+                rec.add(loud, n)
                 val still = if (voice != null) !voice.speaking else level < gate.threshold() * 0.7
                 if (still) { if (quietSince < 0) quietSince = now } else quietSince = -1L
                 val long = now - captureStart
@@ -199,22 +205,24 @@ class MicGate(
                 if ((quietSince > 0 && now - quietSince > endAfter && long > 600) || long > MAX_SENTENCE_MS) {
                     capture = null
                     gate.reset()
-                    if (long >= 500) onUtterance(rec.toByteArray())
+                    if (long > MAX_SENTENCE_MS) voiceStart.again()
+                    rec.end()
                 }
                 continue
             }
             if (muted || now < quietUntil) { wasQuiet = true; continue }
-            if (wasQuiet) { preRoll.take(); gate.reset(); voice?.reset(); wasQuiet = false }   // never send Zol's own voice
+            if (wasQuiet) { preRoll.take(); gate.reset(); voice?.reset(); voiceStart.again(); wasQuiet = false }   // never send Zol's own voice
             preRoll.add(buf, n)
             val loudEnough = gate.feed(heard, now)
             // a voice starts: the detector says so (noise does not count), or loudness alone when there is none
-            val starts = if (voice != null) voice.speaking && !wasSpeaking && heard >= 6.0 else loudEnough
+            val starts = if (voice != null) voiceStart.feed(voice.speaking, heard) else loudEnough
             if (starts) {
                 if (captureMode) {
-                    capture = java.io.ByteArrayOutputStream(RATE * 2 * 4).also {
+                    capture = Sound().also {
                         val pre = preRoll.take()
                         SpeechGate.amplify(pre, pre.size, gain)
-                        it.write(pre)
+                        it.add(pre)
+                        onSentence(it)
                     }
                     captureStart = now
                     quietSince = -1L

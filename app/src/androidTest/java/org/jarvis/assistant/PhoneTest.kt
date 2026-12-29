@@ -147,6 +147,10 @@ class PhoneTest {
         // a phone with no speech engine at all must say so, never stay silent
         assertTrue("${history()}", s.listening || history().any { it.contains("محرك استماع") })
         shot("6-listening")
+        // after Zol was cut off while talking, the microphone opens again by itself
+        say("مساعدة", 600); say("اسكت", 300)
+        SystemClock.sleep(5000)
+        if (s.listening) assertNotEquals("بفتح المايك…", s.hearing())
         inst.runOnMainSync { s.stopListening() }
         SystemClock.sleep(500)
         assertFalse(s.listening)

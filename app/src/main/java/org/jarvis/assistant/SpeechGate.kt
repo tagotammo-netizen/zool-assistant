@@ -84,6 +84,24 @@ class SpeechGate(
     }
 }
 
+/**
+ * When a sentence starts, from the voice detector. The detector's first moment can fall in a gap between two sounds,
+ * where the microphone is nearly silent; the sentence then starts at its next sound instead of being missed whole.
+ */
+class VoiceStart(private val minLevel: Double = 6.0) {
+    private var armed = true
+
+    fun feed(speaking: Boolean, level: Double): Boolean {
+        if (!speaking) { armed = true; return false }
+        if (!armed || level < minLevel) return false
+        armed = false
+        return true
+    }
+
+    /** A sentence was cut because it was long: what is said on belongs to a new one. */
+    fun again() { armed = true }
+}
+
 /** Keeps the last moments of sound, so the start of a sentence ("زول…") is not lost while a request opens. */
 class PreRoll(private val capacity: Int) {
     private val buf = ByteArray(capacity)
