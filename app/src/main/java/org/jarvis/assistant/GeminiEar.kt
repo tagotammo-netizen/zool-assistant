@@ -51,10 +51,25 @@ class GeminiEar(private val host: String = "generativelanguage.googleapis.com", 
     @Synchronized
     fun close() { ws?.close(); ws = null }
 
-    private fun once(key: String, pcm: ByteArray, langs: List<String>, vocabulary: List<String>): String {
+    /** Does Google let this [key] listen? Opens a session and closes it, sending no sound. Null when it does, or why not. */
+    fun check(key: String, langs: List<String>): IOException? = try {
+        connect(key, langs, emptyList()); null
+    } catch (e: IOException) { e } finally { close() }
+
+    /** Open a session, on the first model Google still has. */
+    @Synchronized
+    private fun connect(key: String, langs: List<String>, vocabulary: List<String>) {
+        while (true) try { session(key, langs, vocabulary); return } catch (e: Refused) {
+            close()
+            if (e.modelGone && model < MODELS.size - 1) model++ else throw e
+        }
+    }
+
+    /** The open session for these settings, or a new one. */
+    private fun session(key: String, langs: List<String>, vocabulary: List<String>): Ws {
         val want = "$key|$langs|${vocabulary.hashCode()}|$model"
         if (ws != null && (openFor != want || System.nanoTime() - openedAt > MAX_SESSION_NS)) close()
-        val w = ws ?: Ws.open(host, port, PATH + key, tls).also { w ->
+        return ws ?: Ws.open(host, port, PATH + key, tls).also { w ->
             try {
                 w.send(setup(MODELS[model], langs, vocabulary))
                 val end = System.nanoTime() + 10_000_000_000L
@@ -66,6 +81,10 @@ class GeminiEar(private val host: String = "generativelanguage.googleapis.com", 
             } catch (e: Exception) { w.close(); throw e }
             ws = w; openFor = want; openedAt = System.nanoTime()
         }
+    }
+
+    private fun once(key: String, pcm: ByteArray, langs: List<String>, vocabulary: List<String>): String {
+        val w = session(key, langs, vocabulary)
         w.send("""{"realtimeInput":{"activityStart":{}}}""")
         var at = 0
         while (at < pcm.size) {

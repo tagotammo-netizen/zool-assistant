@@ -735,6 +735,21 @@
                         style="@style/JLabel"
                         android:text="استماع أدق للهجة" />
 
+                    <TextView
+                        android:id="@+id/geminiKeyInfo"
+                        style="@style/JNote"
+                        android:layout_marginTop="0dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnGeminiKey"
+                        style="@style/JTonal"
+                        android:text="أضف مفتاح Gemini" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnGeminiTest"
+                        style="@style/JTonal"
+                        android:text="جرّب المفتاح" />
+
                     <com.google.android.material.materialswitch.MaterialSwitch
                         android:id="@+id/switchCloudStt"
                         style="@style/JSwitch"
@@ -862,7 +877,7 @@
                     <TextView
                         style="@style/JNote"
                         android:layout_marginTop="0dp"
-                        android:text="اختياري. الجملة التي لا يفهمها زول محلياً تُرسل إلى الخدمة التي تختارها. بدون عنوان ونموذج لا يُرسل شيء." />
+                        android:text="اختياري. اضغط Gemini وحط مفتاح واحد، وخلاص. الخانات التحت دي لـGroq أو Ollama بس. الجملة الما بفهمها زول براهو بترسل للخدمة البتختارها." />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -908,7 +923,7 @@
 
                     <TextView
                         style="@style/JNote"
-                        android:text="الأزرار تملأ العنوان والنموذج. المفتاح المجاني: aistudio.google.com/apikey لـGemini، وconsole.groq.com لـGroq." />
+                        android:text="لو اخترت Groq أو Ollama: الزر بيملا العنوان والنموذج. مفتاح Groq المجاني من console.groq.com." />
 
                     <com.google.android.material.textfield.TextInputLayout
                         style="@style/JField"

@@ -183,7 +183,7 @@ class FeaturesActivity : AppCompatActivity() {
                     ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                 else {
                     service.micTest()
-                    Toast.makeText(this, "بعد الصفارة قول: زول كم الساعة (مرتين)", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "بعد كل صفارة من التلاتة قول: زول كم الساعة", Toast.LENGTH_LONG).show()
                 }
             }
             "head" -> {

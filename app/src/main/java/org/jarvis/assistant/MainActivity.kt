@@ -406,37 +406,115 @@ class MainActivity : AppCompatActivity() {
         view.setCompoundDrawablesRelativeWithIntrinsicBounds(start, null, end, null)
     }
 
-    private fun geminiKeyMissing() = prefs.getString("gemini_key", "").orEmpty().isBlank() &&
-        !(prefs.getString("ai_url", "").orEmpty().contains("generativelanguage") && prefs.getString("ai_key", "").orEmpty().isNotBlank())
+    private fun geminiKey(): String = GeminiChat.cleanKey(prefs.getString("gemini_key", "").orEmpty()).ifEmpty {
+        if (prefs.getString("ai_url", "").orEmpty().contains(JarvisService.GOOGLE_HOST)) GeminiChat.cleanKey(prefs.getString("ai_key", "").orEmpty()) else ""
+    }
 
-    /** Listening through Gemini needs a (free) key: ask for it, and switch back off without one. */
-    private fun askGeminiKey(switchId: Int) {
+    private fun geminiKeyMissing() = geminiKey().isEmpty()
+
+    /** The one Gemini key: for listening and for thinking. It can be changed here at any time, and is tried when saved. */
+    private fun askGeminiKey() {
+        if (drawerOpen()) saveSettings()             // what was typed in the drawer is kept
+        val old = geminiKey()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), 0) }
         val field = EditText(this).apply {
-            hint = "AIza..."
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = if (old.isEmpty()) "ألصق المفتاح هنا" else "المحفوظ: ${GeminiChat.masked(old)}"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            textDirection = View.TEXT_DIRECTION_LTR
             setSingleLine()
         }
-        fun off() { loading = true; findViewById<MaterialSwitch>(switchId).isChecked = false; loading = false
-            prefs.edit().putBoolean("stt_cloud", false).apply() }
-        AlertDialog.Builder(this)
+        fun tick(label: String, on: Boolean) = android.widget.CheckBox(this).apply { text = label; isChecked = on; textSize = 15f }
+        val hear = tick("اسمعني عن طريق Gemini", old.isEmpty() || prefs.getBoolean("stt_cloud", false))
+        val act = tick("جاوب أسئلتي ونفّذ المهام (يرسل نص الشاشة وصورتها)",
+            old.isEmpty() || (prefs.getBoolean("agent_on", false) && prefs.getBoolean("ai_screen", false)))
+        box.addView(field); box.addView(hear); box.addView(act)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("مفتاح Gemini")
-            .setMessage("اعمل مفتاح مجاني من aistudio.google.com/apikey وألصقو هنا. المفتاح بيفضل في التلفون.\n\n" +
-                "لمن يكون شغّال، أي جملة تتقال جنب التلفون بترسل لـ Google عشان تتكتب. وفي الخطة المجانية Google ممكن تستعملها في تحسين منتجاتها.")
-            .setView(field)
-            .setPositiveButton("حفظ") { _, _ ->
-                val k = field.text.toString().trim()
-                if (k.isEmpty()) off() else {
-                    prefs.edit().putString("gemini_key", k).apply()
-                    JarvisService.instance?.listeningChanged()
-                }
+            .setMessage("مفتاح واحد مجاني بيكفي لكل حاجة. اضغط «جيب مفتاح»، سجّل بحساب Google، واضغط Create API key وانسخو. " +
+                "بيبدا بـ AQ. أو AIza، والاتنين شغالين.\n\n" +
+                "الحاجات البتختارها تحت بترسل لـ Google: الكلام البتقال جنب التلفون، ونص الشاشة وصورتها وقت المهام والأسئلة. " +
+                "وفي الخطة المجانية Google ممكن تستعملها في تحسين منتجاتها.")
+            .setView(box)
+            .setPositiveButton("احفظ وجرّب", null)
+            .setNeutralButton("جيب مفتاح", null)
+            .setNegativeButton("إلغاء") { d, _ -> d.cancel() }
+            .setOnCancelListener {
+                if (geminiKeyMissing()) prefs.edit().putBoolean("stt_cloud", false).apply()
+                loadSettings()
             }
-            .setNeutralButton("افتح الموقع") { _, _ ->
-                off()
-                try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))) } catch (_: Exception) {}
-            }
-            .setNegativeButton("إلغاء") { _, _ -> off() }
-            .setOnCancelListener { off() }
             .show()
+        // the box stays open while the person fetches the key from the browser
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))) }
+            catch (_: Exception) { toast("افتح aistudio.google.com/apikey من المتصفح") }
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val typed = field.text.toString()
+            val key = GeminiChat.cleanKey(typed).ifEmpty { old }
+            if (key.isEmpty() || (typed.isNotBlank() && GeminiChat.cleanKey(typed).length < 20)) { field.error = "المفتاح ناقص. انسخو كلو."; return@setOnClickListener }
+            val edit = prefs.edit().putString("gemini_key", key).putBoolean("stt_cloud", hear.isChecked)
+                .putBoolean("ai_gemini", act.isChecked).putBoolean("agent_on", act.isChecked).putBoolean("ai_screen", act.isChecked)
+            if (hear.isChecked) edit.putString("engine", "google")          // "always offline" would win over Gemini
+            // another server, or an old Gemini setup with its own key, must not win over this one
+            val google = prefs.getString("ai_url", "").orEmpty().contains(JarvisService.GOOGLE_HOST)
+            if (google) edit.putString("ai_key", "")
+            if (google || act.isChecked) edit.putString("ai_url", "").putString("ai_model", "")
+            edit.apply()
+            dialog.dismiss()
+            loadSettings()
+            JarvisService.instance?.listeningChanged()
+            testGeminiKey()
+        }
+    }
+
+    /** Ask Google with the saved key: once for thinking, once for listening, and say the result of each. */
+    private fun testGeminiKey() {
+        val key = geminiKey()
+        if (key.isEmpty()) { askGeminiKey(); return }
+        val wait = AlertDialog.Builder(this).setTitle("بجرّب المفتاح…").setMessage("ثواني بس.").setCancelable(false).show()
+        Thread {
+            val chat = GeminiChat().ask(key, "Answer with one word.", "Say: ok")
+            val ear = if (chat is GeminiChat.Answer.Fail && chat.why in listOf(GeminiChat.Why.BAD_KEY, GeminiChat.Why.NO_NET, GeminiChat.Why.REGION)) null
+                else GeminiEar().check(key, listOf("ar-EG"))
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                try { wait.dismiss() } catch (_: Exception) {}
+                val lines = ArrayList<String>()
+                val details = ArrayList<String>()
+                var good = true
+                when (chat) {
+                    is GeminiChat.Answer.Ok -> lines.add("✅ الفهم والمهام: شغالة")
+                    is GeminiChat.Answer.Fail -> { good = false; lines.add("❌ " + GeminiChat.explain(chat)); details.add(chat.detail) }
+                }
+                if (chat is GeminiChat.Answer.Ok || (chat as GeminiChat.Answer.Fail).why !in listOf(GeminiChat.Why.BAD_KEY, GeminiChat.Why.NO_NET, GeminiChat.Why.REGION)) {
+                    if (ear == null) lines.add("✅ السمع: شغال")
+                    else { good = false; lines.add("❌ السمع عن طريق Gemini ما اشتغل"); details.add(ear.message.orEmpty().take(160)) }
+                }
+                prefs.edit().putString("gemini_test", if (good) "ok" else "bad").apply()
+                JarvisService.history.add("فحص مفتاح Gemini: " + (lines + details).joinToString(" | "))
+                renderGeminiKey()
+                refresh()
+                wizard?.refresh()
+                AlertDialog.Builder(this)
+                    .setTitle(if (good) "المفتاح شغال" else "في مشكلة")
+                    .setMessage((lines + if (details.isEmpty()) emptyList() else listOf("", "تفاصيل للمطوّر: " + details.joinToString(" | "))).joinToString("\n"))
+                    .setPositiveButton("تمام", null)
+                    .apply { if (!good) setNeutralButton("غيّر المفتاح") { _, _ -> askGeminiKey() } }
+                    .show()
+            }
+        }.start()
+    }
+
+    private fun renderGeminiKey() {
+        val key = geminiKey()
+        findViewById<TextView>(R.id.geminiKeyInfo).text = when {
+            key.isEmpty() -> "ما في مفتاح محفوظ."
+            prefs.getString("gemini_test", "") == "ok" -> "المفتاح ${GeminiChat.masked(key)} • اتجرّب وشغال ✓"
+            prefs.getString("gemini_test", "") == "bad" -> "المفتاح ${GeminiChat.masked(key)} • فيهو مشكلة، جرّبو أو غيّرو"
+            else -> "المفتاح ${GeminiChat.masked(key)} • لسه ما اتجرّب"
+        }
+        findViewById<TextView>(R.id.btnGeminiKey).text = if (key.isEmpty()) "أضف مفتاح Gemini" else "غيّر المفتاح"
+        findViewById<View>(R.id.btnGeminiTest).visibility = if (key.isEmpty()) View.GONE else View.VISIBLE
     }
 
     /** Buttons and switches of the drawer. Switches save at once; text fields are saved when the drawer closes. */
@@ -452,14 +530,14 @@ class MainActivity : AppCompatActivity() {
                         toast("اسمح لزول بالوصول للملفات عشان يلقى الرسايل الصوتية")
                         JarvisService.instance?.openFilesAccess()
                     }
-                    if (geminiKeyMissing()) toast("محتاج مفتاح Gemini: شغّل «اسمع عن طريق Gemini» وحط المفتاح")
+                    if (geminiKeyMissing()) toast("محتاج مفتاح Gemini: أضفو من الإعدادات ← الاستماع")
                 }
                 if (id == R.id.switchBubble) JarvisService.instance?.let { if (checked) it.showBubble() else it.hideBubble() }
                 if (key.startsWith("prayer_")) { ProactiveReceiver.schedulePrayer(this); renderPrayer() }
                 if (key == "remote_on" && checked) enableRemote()
                 if (key == "stop_button") JarvisService.instance?.refreshStopButton()
                 if (key == "stt_cloud") {
-                    if (checked && geminiKeyMissing()) askGeminiKey(id) else JarvisService.instance?.listeningChanged()
+                    if (checked && geminiKeyMissing()) askGeminiKey() else JarvisService.instance?.listeningChanged()
                 }
                 if (key == "fall_on" || key == "switch_volume" || key == "remote_on") { JarvisService.instance?.applyCareSettings(); renderCare() }
                 if (key == "azkar_alert") {
@@ -485,9 +563,7 @@ class MainActivity : AppCompatActivity() {
         val aiModel = findViewById<EditText>(R.id.aiModel)
         val aiKey = findViewById<EditText>(R.id.aiKey)
         findViewById<View>(R.id.btnPresetGemini).setOnClickListener {
-            aiUrl.setText("https://generativelanguage.googleapis.com/v1beta/openai"); aiModel.setText("gemini-3.8-flash")
-            aiKey.requestFocus()
-            toast("ضع مفتاح Gemini في خانة المفتاح ثم احفظ")
+            askGeminiKey()                           // Gemini needs none of the three fields
         }
         findViewById<View>(R.id.btnPresetGroq).setOnClickListener {
             aiUrl.setText("https://api.groq.com/openai/v1"); aiModel.setText("llama-3.3-70b-versatile")
@@ -502,6 +578,8 @@ class MainActivity : AppCompatActivity() {
             val service = JarvisService.instance
             if (service == null) toast("فعّل خدمة زول أولاً") else { service.downloadOfflinePack(); toast("يتم فحص حزمة الصوت، راقب المحادثة") }
         }
+        findViewById<View>(R.id.btnGeminiKey).setOnClickListener { askGeminiKey() }
+        findViewById<View>(R.id.btnGeminiTest).setOnClickListener { saveSettings(); testGeminiKey() }
         findViewById<View>(R.id.btnNotifAccess).setOnClickListener { openNotificationAccess() }
         findViewById<View>(R.id.btnTrain).setOnClickListener { startTraining() }
         findViewById<View>(R.id.btnDialectTrain).setOnClickListener {
@@ -648,6 +726,7 @@ class MainActivity : AppCompatActivity() {
         val pitch = prefs.getFloat("tts_pitch", 1f)
         findViewById<MaterialButtonToggleGroup>(R.id.pitchGroup).check(pitches.minBy { kotlin.math.abs(it.second - pitch) }.first)
         loading = false
+        renderGeminiKey()
         renderCare()
         renderVoice()
         renderHeadButton()
@@ -659,7 +738,8 @@ class MainActivity : AppCompatActivity() {
         if (typedCity != prefs.getString("prayer_city", "") && typedCity != "موقعك")
             prefs.edit().remove("prayer_lat").remove("prayer_lon").apply()
         val edit = prefs.edit()
-        for ((id, key) in textSettings) edit.putString(key, findViewById<EditText>(id).text.toString().trim())
+        for ((id, key) in textSettings) findViewById<EditText>(id).text.toString().let {
+            edit.putString(key, if (key == "ai_key") GeminiChat.cleanKey(it) else it.trim()) }
         edit.apply()
         if (findViewById<MaterialButtonToggleGroup>(R.id.wakeGroup).checkedButtonId == R.id.wakeCustom) {
             val word = findViewById<EditText>(R.id.wakeCustomText).text.toString().trim()
@@ -768,6 +848,19 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_FIRST) {
+            // refused twice, or blocked for an app from outside the store: Android shows no question any more
+            val dead = permissions.zip(grantResults.toList()).filter { (p, r) ->
+                r != PackageManager.PERMISSION_GRANTED && p in needed && !ActivityCompat.shouldShowRequestPermissionRationale(this, p) }
+            if (dead.isNotEmpty()) AlertDialog.Builder(this)
+                .setTitle("أندرويد ما سأل عن الإذن")
+                .setMessage("افتح صفحة زول ← «الأذونات»، واسمح بالميكروفون وجهات الاتصال والهاتف والرسائل.\n\n" + RESTRICTED)
+                .setPositiveButton("افتح صفحة زول") { _, _ -> openAppInfo() }
+                .setNegativeButton("بعدين", null)
+                .show()
+            refresh()
+            wizard?.refresh()
+        }
         if (requestCode == REQ_LOCATION && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) usePhoneLocation()
         if (requestCode == REQ_CAMERA) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) toggleHead()
@@ -782,8 +875,10 @@ class MainActivity : AppCompatActivity() {
     private fun checks(): List<Check> {
         val service = JarvisService.instance
         val readNotifs = prefs.getBoolean("read_notifs", false)
-        val model = prefs.getString("ai_model", "").orEmpty().trim()
-        val aiOn = model.isNotEmpty() && prefs.getString("ai_url", "").orEmpty().isNotBlank()
+        val url = prefs.getString("ai_url", "").orEmpty()
+        val gemini = !geminiKeyMissing() && (url.contains(JarvisService.GOOGLE_HOST) || (url.isBlank() && prefs.getBoolean("ai_gemini", false)))
+        val model = if (gemini) "Gemini" else prefs.getString("ai_model", "").orEmpty().trim()
+        val aiOn = gemini || (model.isNotEmpty() && url.isNotBlank() && !url.contains(JarvisService.GOOGLE_HOST))
         val homeOn = prefs.getString("home_base", "").orEmpty().isNotBlank()
         return listOf(
             Check("خدمة زول", service != null, if (service != null) "تعمل" else "فعّلها") {
@@ -804,7 +899,7 @@ class MainActivity : AppCompatActivity() {
             Check("قراءة الإشعارات", if (readNotifs) notificationAccess() else null,
                 when { !readNotifs -> "متوقفة"; notificationAccess() -> "تعمل"; else -> "امنح الإذن" }) { openNotificationAccess() },
             Check("الذكاء السحابي", if (aiOn) true else null, if (aiOn) model else "غير مضبوط") {
-                openSection(findViewById(R.id.secAi), true)
+                askGeminiKey()
             },
             Check("المساعد الاستباقي", if (!prefs.getBoolean("pro_on", false)) null else exactAlarms(),
                 when { !prefs.getBoolean("pro_on", false) -> "متوقف"; exactAlarms() -> "يعمل"; else -> "اسمح بالتذكير الدقيق" }) {
@@ -1138,7 +1233,7 @@ class MainActivity : AppCompatActivity() {
         "reply_style", "prayer_alert", "prayer_before", "prayer_city", "prayer_lat", "prayer_lon",
         "head_kb_auto", "head_kb_dwell", "quran_reciter", "quran_continue", "azkar_alert",
         "fall_on", "inactive_hours", "switch_mode", "switch_scan", "switch_volume", "aac_custom",
-        "tts_voice", "tts_rate", "tts_pitch", "tts_pronounce", "voice_clips", "tts_fix", "auto_update", "stt_cloud")
+        "tts_voice", "tts_rate", "tts_pitch", "tts_pronounce", "voice_clips", "tts_fix", "auto_update", "stt_cloud", "ai_gemini")
 
     private val exportSettingsFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
@@ -1191,18 +1286,34 @@ class MainActivity : AppCompatActivity() {
     private fun batteryOk() =
         (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
 
-    private fun allPermissions() = listOf(
-        Manifest.permission.RECORD_AUDIO, Manifest.permission.CALL_PHONE,
-        Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
-    ).all { granted(it) } && (Build.VERSION.SDK_INT < 26 || granted(Manifest.permission.ANSWER_PHONE_CALLS))
+    private val needed = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CALL_PHONE,
+        Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS, Manifest.permission.ANSWER_PHONE_CALLS)
+
+    private fun allPermissions() = needed.all { granted(it) }
+
+    private fun openAppInfo() {
+        try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) } catch (_: Exception) {}
+    }
+
+    private var accessTries = 0
+
+    /** Accessibility settings. The second time it is still off, the usual reason is said: Android blocks apps from outside the store. */
+    private fun openAccess() {
+        if (accessTries++ == 0) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); return }
+        AlertDialog.Builder(this)
+            .setTitle("الخدمة ما اتفعّلت؟")
+            .setMessage(RESTRICTED)
+            .setPositiveButton("افتح صفحة زول") { _, _ -> openAppInfo() }
+            .setNeutralButton("إمكانية الوصول") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
 
     /** The first-run checklist: each step ticks itself off when it is really done. */
     private fun steps(): List<Step> {
         val service = JarvisService.instance
         return listOf(
-            Step("تفعيل خدمة زول في إمكانية الوصول", service != null, "فتح إعدادات إمكانية الوصول") {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            },
+            Step("تفعيل خدمة زول في إمكانية الوصول", service != null, "فتح إعدادات إمكانية الوصول") { openAccess() },
             Step("أذونات الميكروفون والاتصال والرسائل", allPermissions(), "منح الأذونات") { askPermissions() },
             Step("البقاء يعمل في الخلفية (استثناء البطارية)", batteryOk(), "السماح بالعمل في الخلفية") { requestBatteryExemption() },
             Step("حزمة الصوت العربية للعمل دون إنترنت (اختياري)",
@@ -1397,7 +1508,7 @@ class MainActivity : AppCompatActivity() {
         wanted.add(Manifest.permission.ACCESS_FINE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
         val missing = wanted.filter { !granted(it) }
-        if (missing.isNotEmpty()) ActivityCompat.requestPermissions(this, missing.toTypedArray(), 1)
+        if (missing.isNotEmpty()) ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQ_FIRST)
     }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
@@ -1522,9 +1633,7 @@ class MainActivity : AppCompatActivity() {
         val list = mutableListOf(
             SetupWizard.Step("فعّل خدمة زول",
                 "زول محتاج إذن «إمكانية الوصول» عشان يضغط ويقرا الشاشة بدلك. حيفتح ليك الإعدادات: اختار «زول»، فعّلو، ووافق. بعدين ارجع هنا.",
-                "افتح إعدادات إمكانية الوصول", { JarvisService.instance != null }) {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            },
+                "افتح إعدادات إمكانية الوصول", { JarvisService.instance != null }) { openAccess() },
             SetupWizard.Step("الأذونات",
                 "زول محتاج الميكروفون عشان يسمعك، وجهات الاتصال والمكالمات والرسائل عشان يتصل ويرسل، والموقع عشان المرافق وأوقات الصلاة. وافق على كل الأسئلة الجاية.",
                 "امنح الأذونات", { allPermissions() }) { askPermissions() },
@@ -1544,6 +1653,10 @@ class MainActivity : AppCompatActivity() {
             "افتح إعدادات النطق", { voiceCheck(JarvisService.instance).ok == true }, optional = true) {
             openVoiceSettings(JarvisService.instance?.voiceReady == true)
         })
+        list.add(SetupWizard.Step("مفتاح Gemini المجاني",
+            "بالمفتاح ده زول بيفهم كلامك أحسن، وبيجاوب أسئلتك، وبينفّذ مهام من كذا خطوة. من غيرو الأوامر العادية شغالة برضو.",
+            if (geminiKeyMissing()) "أضف المفتاح" else "جرّب المفتاح", { !geminiKeyMissing() && prefs.getString("gemini_test", "") == "ok" },
+            optional = true) { if (geminiKeyMissing()) askGeminiKey() else testGeminiKey() })
         list.add(SetupWizard.Step("جرّب زول",
             "اضغط الزر، وبعدين قول: «${Commands.wakeWord}»، وبعدها «كم الساعة». لو رد عليك، زول جاهز.",
             "ابدأ الاستماع", { prefs.getBoolean("tested", false) }) {
@@ -1634,6 +1747,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_OPEN = "open"
+        private const val REQ_FIRST = 1
+        private const val RESTRICTED = "لو المفتاح رمادي أو ظهرت ليك «إعداد محظور»: افتح صفحة معلومات زول، اضغط النقاط التلاتة ⋮ فوق، " +
+            "اختار «السماح بالإعدادات المحظورة»، وارجع فعّل زول تاني."
         private const val REQ_CAMERA = 77
         private const val REQ_LOCATION = 78
     }

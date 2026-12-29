@@ -96,6 +96,13 @@ class JarvisService : AccessibilityService() {
         var onLog: ((String) -> Unit)? = null
         val history = ArrayList<String>()
         private const val CHANNEL = "jarvis_listening"
+        const val GOOGLE_HOST = "generativelanguage"
+
+        private const val SCREEN_PROMPT =
+            "You look at a phone screenshot for a person who cannot use their hands well, and say what is in it. " +
+            "Describe the picture or video first (people, place, things, any writing in it), then anything important on the screen. " +
+            "Ignore the status bar and any floating button. At most three short sentences, " +
+            "in the language and dialect of the question (Sudanese Arabic when the question is Arabic)."
         /** Zol's own screens (captions…) close when "stop everything" is pressed. */
         const val ACTION_CLOSE_SCREENS = "org.jarvis.assistant.CLOSE_SCREENS"
 
@@ -316,16 +323,24 @@ class JarvisService : AccessibilityService() {
             log("لا يوجد إذن للميكروفون.")
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            log("خدمة التعرف على الكلام غير متوفرة في هذا الهاتف.")
-            return
+        val offlineReady = offlineEar.missing().isEmpty() && !offlineEarFailed
+        if (!SpeechRecognizer.isRecognitionAvailable(this) && !cloudStt() && !useOfflineEar()) {
+            // no Google recogniser on this phone: Gemini or the offline ear listens instead, when one of them is set up
+            when {
+                offlineReady -> busyOfflineUntil = Long.MAX_VALUE
+                else -> {
+                    respond(t("التلفون ده ما فيهو محرك استماع من Google. حط مفتاح Gemini أو نزّل الاستماع بدون نت من الإعدادات ← الاستماع.",
+                        "This phone has no speech recogniser. Add a Gemini key or download offline listening in settings."))
+                    return
+                }
+            }
         }
         if (byUser) { prefs.edit().putBoolean("auto_listen", true).apply(); blocked = false }
         showNotification()
         ensureRecognizer()
         listening = true
         errors = 0
-        log("أستمع الآن (المحرك: ${if (cloudStt() && cloudSttReady()) "Gemini" else engineLabel()}). قل: ${Commands.wakeWord} ثم الأمر.")
+        log("أستمع الآن (المحرك: ${if (useOfflineEar()) "بدون نت" else if (cloudStt()) "Gemini" else engineLabel()}). قل: ${Commands.wakeWord} ثم الأمر.")
         paintBubble(false)
         main.removeCallbacks(alertsTask)
         main.postDelayed(alertsTask, 20_000)
@@ -409,7 +424,7 @@ class JarvisService : AccessibilityService() {
     private var enginesLogged = false
 
     private fun ensureRecognizer() {
-        if (recognizer != null || useOfflineEar()) return
+        if (recognizer != null || useOfflineEar() || !SpeechRecognizer.isRecognitionAvailable(this)) return
         val wantOffline = offlineWanted()
         val r = if (Build.VERSION.SDK_INT >= 33 && wantOffline && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
             onDevice = true
@@ -824,8 +839,8 @@ class JarvisService : AccessibilityService() {
     private fun cloudSttReady() = geminiKey().isNotBlank()
 
     /** The Gemini key: its own field, or the smart-mode key when the smart server is Gemini. */
-    private fun geminiKey(): String = prefs.getString("gemini_key", "").orEmpty().trim().ifEmpty {
-        if (prefs.getString("ai_url", "").orEmpty().contains("generativelanguage")) prefs.getString("ai_key", "").orEmpty().trim() else ""
+    private fun geminiKey(): String = GeminiChat.cleanKey(prefs.getString("gemini_key", "").orEmpty()).ifEmpty {
+        if (prefs.getString("ai_url", "").orEmpty().contains(GOOGLE_HOST)) GeminiChat.cleanKey(prefs.getString("ai_key", "").orEmpty()) else ""
     }
 
     private fun cloudStt() = cloudSttReady() && SystemClock.elapsedRealtime() >= cloudOffUntil && (prefs.getBoolean("stt_cloud", false) || SystemClock.elapsedRealtime() < cloudSttUntil)
@@ -906,6 +921,7 @@ class JarvisService : AccessibilityService() {
         cloudLog(why)
         if (cloudFailures < 3) return
         cloudFailures = 0
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { cloudQuietUntil = SystemClock.elapsedRealtime() + 30_000; return }   // nothing to go back to
         cloudSttUntil = 0L
         cloudOffUntil = SystemClock.elapsedRealtime() + 10 * 60_000L
         log("Gemini ما شغال هسي، برجع لاستماع Google عشرة دقايق. $why")
@@ -1852,7 +1868,7 @@ class JarvisService : AccessibilityService() {
     private var translating = false
 
     private fun translateMode(on: Boolean): String {
-        if (on && !aiReady()) return t("الترجمة محتاجة الذكاء السحابي. أضف المفتاح من الإعدادات.", "Translation needs the smart server.")
+        if (on && !aiReady()) return t("الترجمة محتاجة الذكاء السحابي. حط مفتاح Gemini من الإعدادات ← الاستماع.", "Translation needs the smart server.")
         translating = on
         if (!on) return t("وقفت الترجمة.", "Translation off.")
         if (!listening) startListening(false)
@@ -1869,7 +1885,7 @@ class JarvisService : AccessibilityService() {
 
     /** Arabic into English, anything else into Sudanese Arabic; said aloud in that language. */
     private fun translateOnce(text: String): String {
-        if (!aiReady()) return t("الترجمة محتاجة الذكاء السحابي. أضف المفتاح من الإعدادات.", "Translation needs the smart server.")
+        if (!aiReady()) return t("الترجمة محتاجة الذكاء السحابي. حط مفتاح Gemini من الإعدادات ← الاستماع.", "Translation needs the smart server.")
         val to = Fun.translateTo(text)
         Thread {
             val out = cloudChat("You are a translator. Translate the user's words into $to. Keep the meaning and the tone; " +
@@ -2083,7 +2099,7 @@ class JarvisService : AccessibilityService() {
     private val habitTick = object : Runnable {
         override fun run() {
             main.postDelayed(this, 5 * 60_000L)
-            if (!prefs.getBoolean("pro_on", true) || !prefs.getBoolean("habits_on", true)) return
+            if (!prefs.getBoolean("pro_on", false) || !prefs.getBoolean("habits_on", true)) return
             if (tts?.isSpeaking == true || beads != null || translating || learning != null || sleepEnd != 0L) return
             if (pending != null && SystemClock.elapsedRealtime() < pendingUntil) return
             val now = localMinute()
@@ -2913,6 +2929,7 @@ class JarvisService : AccessibilityService() {
     private fun visionChat(system: String, user: String, image: String, maxTokens: Int): String? = visionChat(system, user, listOf(image), maxTokens)
 
     private fun visionChat(system: String, user: String, images: List<String>, maxTokens: Int): String? {
+        if (smartIsGemini()) return askGemini(system, user, images)
         var base = prefs.getString("ai_url", "").orEmpty().trim().trimEnd('/')
         if (!base.startsWith("http")) base = "http://$base"
         val key = prefs.getString("ai_key", "").orEmpty().trim()
@@ -2925,7 +2942,6 @@ class JarvisService : AccessibilityService() {
                         put(JSONObject().put("type", "text").put("text", user))
                         images.forEach { put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$it"))) }
                     })))
-            if (base.contains("generativelanguage.googleapis.com")) body.put("reasoning_effort", "low")
             val con = URL("$base/chat/completions").openConnection() as HttpURLConnection
             con.requestMethod = "POST"; con.doOutput = true
             con.connectTimeout = 8000; con.readTimeout = 45000
@@ -2972,6 +2988,8 @@ class JarvisService : AccessibilityService() {
 
     /** Ask the model what is in the picture. Off the main thread. */
     private fun vision(image: String, question: String, retried: Boolean = false): String? {
+        if (smartIsGemini()) return askGemini(SCREEN_PROMPT,
+            question.ifBlank { t("وصف لي الشاشة دي، وخصوصاً الصورة أو الفيديو لو في.", "Describe this screen, especially any picture or video.") }, listOf(image))
         var base = prefs.getString("ai_url", "").orEmpty().trim().trimEnd('/')
         if (!base.startsWith("http")) base = "http://$base"
         val key = prefs.getString("ai_key", "").orEmpty().trim()
@@ -2986,15 +3004,10 @@ class JarvisService : AccessibilityService() {
                 .put("temperature", 0.2)
                 .put("max_tokens", 300)
                 .put("messages", JSONArray()
-                    .put(JSONObject().put("role", "system").put("content",
-                        "You look at a phone screenshot for a person who cannot use their hands well, and say what is in it. " +
-                        "Describe the picture or video first (people, place, things, any writing in it), then anything important on the screen. " +
-                        "Ignore the status bar and any floating button. At most three short sentences, " +
-                        "in the language and dialect of the question (Sudanese Arabic when the question is Arabic)."))
+                    .put(JSONObject().put("role", "system").put("content", SCREEN_PROMPT))
                     .put(JSONObject().put("role", "user").put("content", JSONArray()
                         .put(JSONObject().put("type", "text").put("text", ask))
                         .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$image"))))))
-            if (base.contains("generativelanguage.googleapis.com")) body.put("reasoning_effort", if (model.startsWith("gemini-2.5")) "none" else "low")
             val con = URL("$base/chat/completions").openConnection() as HttpURLConnection
             con.requestMethod = "POST"
             con.doOutput = true
@@ -3238,7 +3251,7 @@ class JarvisService : AccessibilityService() {
     }
 
     private fun screenConsent(): String? = when {
-        !aiReady() -> t("هذه الميزة تحتاج الذكاء السحابي. أضف المفتاح من الإعدادات.", "This needs the smart server. Add the key in settings.")
+        !aiReady() -> t("هذه الميزة تحتاج الذكاء السحابي. حط مفتاح Gemini من الإعدادات ← الاستماع.", "This needs the smart server. Add the key in settings.")
         !prefs.getBoolean("ai_screen", false) -> t("لم تسمح بإرسال نص الشاشة للنموذج. فعّل ذلك من الإعدادات.", "You have not allowed sending screen text to the model. Turn it on in settings.")
         else -> null
     }
@@ -3281,7 +3294,7 @@ class JarvisService : AccessibilityService() {
         // done before and kept: do it again from memory, no internet needed
         macros().keys.firstOrNull { Commands.normalize(it) == Commands.normalize(goal) }?.let { return runMacro(it) }
         when {
-            !aiReady() -> return t("وضع الوكيل يحتاج الذكاء السحابي. أضف المفتاح من الإعدادات.", "Agent mode needs the smart server. Add the key in settings.")
+            !aiReady() -> return t("وضع الوكيل يحتاج الذكاء السحابي. حط مفتاح Gemini من الإعدادات ← الاستماع.", "Agent mode needs the smart server. Add the key in settings.")
             !prefs.getBoolean("agent_on", false) -> return t("فعّل وضع الوكيل من الإعدادات أولاً.", "Turn agent mode on in settings first.")
             !prefs.getBoolean("ai_screen", false) -> return t("لم تسمح بإرسال نص الشاشة للنموذج. فعّل ذلك من الإعدادات.", "You have not allowed sending screen text to the model.")
             !online() -> return t("وضع الوكيل يحتاج الإنترنت، والنت قاطع هسي.", "Agent mode needs the internet, and there is none right now.")
@@ -3442,15 +3455,15 @@ class JarvisService : AccessibilityService() {
         if (items.size < 6 && Build.VERSION.SDK_INT >= 30 && prefs.getBoolean("agent_vision", true)) {
             screenPicture { image ->
                 Thread {
-                    val raw = if (image != null) visionChat(Agent.SYSTEM + "\n" + Agent.PICTURE, obs, image, 200) ?: cloudChat(Agent.SYSTEM, obs, 200)
-                        else cloudChat(Agent.SYSTEM, obs, 200)
+                    val raw = if (image != null) visionChat(Agent.SYSTEM + "\n" + Agent.PICTURE, obs, image, 200) ?: cloudChat(Agent.SYSTEM, obs, 200, json = true)
+                        else cloudChat(Agent.SYSTEM, obs, 200, json = true)
                     main.post { if (run == agentRun) agentAct(raw) }
                 }.start()
             }
             return
         }
         Thread {
-            val raw = cloudChat(Agent.SYSTEM, obs, 200)
+            val raw = cloudChat(Agent.SYSTEM, obs, 200, json = true)
             main.post { if (run == agentRun) agentAct(raw) }
         }.start()
     }
@@ -3491,7 +3504,7 @@ class JarvisService : AccessibilityService() {
                 pending = null; pendingNo = null
                 stopAgent(t("ما سمعت رد، فما عملت الخطوة دي ووقفت.", "I heard no answer, so I did not do it and stopped."))
             }
-        }, 31_000)
+        }, 31_000 + sayingTime(question))
     }
 
     /** The element as it was when the model saw it, or null when the screen has moved on. */
@@ -3517,7 +3530,7 @@ class JarvisService : AccessibilityService() {
         val step = raw?.let { Agent.parseStep(it) }
         if (step == null) {                              // a weak network or a messy answer: try again before giving up
             if (++agentFails <= 2) { agentStep--; agentNote = "answer with ONE JSON object only"; agentNext(1500L * agentFails); return }
-            stopAgent(if (raw == null) t("ما قدرت أوصل للسيرفر، فوقفت.", "I could not reach the server, so I stopped.")
+            stopAgent(if (raw == null) t("وقفت المهمة. ", "I stopped. ") + (smartTrouble ?: t("ما قدرت أوصل للسيرفر.", "I could not reach the server."))
                 else t("لم أفهم رد النموذج، توقفت.", "I could not understand the model, so I stopped."))
             return
         }
@@ -3786,6 +3799,7 @@ class JarvisService : AccessibilityService() {
             if (heard.isNotBlank() && list.none { Commands.isEmergency(it) }) {
                 if (findPlayer != null) {                // the alarm itself is heard too: only words that mean "found"
                     if (Fun.foundPhone(heard)) { log("سمعت: $heard"); stopFindPhone(); respond(t("الحمد لله.", "Good.")) }
+                    else resume(200)
                     return
                 }
                 if (translating) { translateHeard(Commands.stripWake(heard) ?: heard); return }
@@ -4770,8 +4784,33 @@ class JarvisService : AccessibilityService() {
 
     // ------------------------------------------------------------------ smart mode (optional language model)
 
-    private fun aiReady() = prefs.getString("ai_url", "").orEmpty().isNotBlank() &&
-        prefs.getString("ai_model", "").orEmpty().isNotBlank()
+    private val geminiChat by lazy { GeminiChat() }
+
+    /** Why the smart server did not answer last time, in the person's words; null when it did. */
+    @Volatile private var smartTrouble: String? = null
+
+    /** The smart server is Gemini: chosen in settings, or allowed with the one Gemini key while no other server is chosen. */
+    private fun smartIsGemini(): Boolean {
+        val url = prefs.getString("ai_url", "").orEmpty()
+        return geminiKey().isNotEmpty() && (url.contains(GOOGLE_HOST) || (url.isBlank() && prefs.getBoolean("ai_gemini", false)))
+    }
+
+    private fun aiReady() = smartIsGemini() ||
+        (prefs.getString("ai_url", "").orEmpty().let { it.isNotBlank() && !it.contains(GOOGLE_HOST) } &&
+            prefs.getString("ai_model", "").orEmpty().isNotBlank())
+
+    /** One question to Gemini. Null when it did not work: [smartTrouble] then says why. Off the main thread. */
+    private fun askGemini(system: String, user: String, images: List<String> = emptyList(), json: Boolean = false): String? {
+        val chosen = if (prefs.getString("ai_url", "").orEmpty().contains(GOOGLE_HOST)) prefs.getString("ai_model", "").orEmpty().trim() else ""
+        return when (val a = geminiChat.ask(geminiKey(), system, user, images, json, chosen)) {
+            is GeminiChat.Answer.Ok -> { smartTrouble = null; a.text }
+            is GeminiChat.Answer.Fail -> {
+                smartTrouble = GeminiChat.explain(a)
+                log("$smartTrouble (${a.detail.take(120)})")
+                null
+            }
+        }
+    }
 
     /** The fixed instructions plus what is useful to know right now: facts the person told Zol, devices, current app. */
     /** The phone's Arabic voices, one after the other (each phone has its own). */
@@ -4811,7 +4850,8 @@ class JarvisService : AccessibilityService() {
         }
     }
 
-    private fun cloudChat(system: String, user: String, maxTokens: Int = 300, retried: Boolean = false): String? {
+    private fun cloudChat(system: String, user: String, maxTokens: Int = 300, retried: Boolean = false, json: Boolean = false): String? {
+        if (smartIsGemini()) return askGemini(system, user, json = json)
         var base = prefs.getString("ai_url", "").orEmpty().trim().trimEnd('/')
         if (base.isEmpty()) return null
         if (!base.startsWith("http")) base = "http://$base"
@@ -4824,9 +4864,6 @@ class JarvisService : AccessibilityService() {
                 .put("messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content", system))
                     .put(JSONObject().put("role", "user").put("content", user)))
-            // Gemini would spend the tokens thinking: none for 2.5 (allowed there), low for newer models
-            if (base.contains("generativelanguage.googleapis.com"))
-                body.put("reasoning_effort", if (body.optString("model").startsWith("gemini-2.5")) "none" else "low")
             thinkLess(body)
             val con = URL("$base/chat/completions").openConnection() as HttpURLConnection
             con.requestMethod = "POST"
@@ -4841,13 +4878,15 @@ class JarvisService : AccessibilityService() {
                 val code = con.responseCode
                 con.disconnect()
                 if (code == 404 && !retried && (followModelHint(why) || replaceChatModel(base, key)))
-                    return cloudChat(system, user, maxTokens, true)
+                    return cloudChat(system, user, maxTokens, true, json)
                 throw Exception("HTTP $code " + (Regex("\"message\"\\s*:\\s*\"([^\"]{0,120})").find(why)?.groupValues?.get(1) ?: ""))
             }
             val raw = con.inputStream.bufferedReader().use { it.readText() }
             con.disconnect()
+            smartTrouble = null
             JSONObject(raw).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
         } catch (e: Exception) {
+            smartTrouble = t("السيرفر الذكي ما رد: ${e.message}", "The smart server did not answer: ${e.message}")
             log("تعذر الوصول إلى الوضع الذكي: ${e.message}")
             null
         }
@@ -4864,7 +4903,6 @@ class JarvisService : AccessibilityService() {
             con.connectTimeout = 8000
             con.readTimeout = 10000
             if (key.isNotEmpty()) con.setRequestProperty("Authorization", "Bearer $key")
-            if (base.contains("generativelanguage.googleapis.com")) con.setRequestProperty("x-goog-api-key", key)
             val raw = if (con.responseCode in 200..299) con.inputStream.bufferedReader().use { it.readText() } else ""
             con.disconnect()
             val arr = if (raw.isEmpty()) JSONArray() else JSONObject(raw).optJSONArray("data") ?: JSONArray()
@@ -4896,10 +4934,15 @@ class JarvisService : AccessibilityService() {
         log("أفكر...")
         val system = aiPrompt()
         Thread {
-            val raw = cloudChat(system, text)
+            val raw = cloudChat(system, text, json = true)
             main.post {
                 if (raw == null && !online()) { respond(t("النت قاطع هسي، والسؤال ده محتاج نت.", "There is no internet right now.")); return@post }
-                if (raw == null) { fallback(text); return@post }
+                if (raw == null) {
+                    // "I did not understand" would be untrue when the server is what failed
+                    val why = smartTrouble
+                    if (why == null || Commands.suggest(text) != null) fallback(text) else { rememberUnknown(text); beep(3); respond(why) }
+                    return@post
+                }
                 val answer = Agent.parseReply(raw)
                 val commands = try {
                     if (answer.command.isNotBlank()) Commands.parseAll(answer.command) else emptyList()
@@ -5032,10 +5075,13 @@ class JarvisService : AccessibilityService() {
     fun freeMic() { micWasOn = listening; if (listening) stopListening(false) }
     fun giveBackMic() { if (micWasOn) startListening(false); micWasOn = false }
 
+    /** About how long the voice needs for [text]. */
+    private fun sayingTime(text: String) = text.length * 80L
+
     private fun ask(question: String, seconds: Int = 25, onNo: (() -> String)? = null, action: () -> String): String {
         pending = action
         pendingNo = onNo
-        pendingUntil = SystemClock.elapsedRealtime() + seconds * 1000L
+        pendingUntil = SystemClock.elapsedRealtime() + seconds * 1000L + sayingTime(question)
         return question
     }
 
@@ -5680,33 +5726,14 @@ class JarvisService : AccessibilityService() {
         }
     }
 
+    /** Switch a device; what is said is what the device answered. */
     private fun home(name: String, on: Boolean): String {
-        val id = findDevice(name)
-            ?: return t("الجهاز \"$name\" غير مضاف في الإعدادات.", "The device \"$name\" is not in settings.")
-        var base = prefs.getString("home_base", "").orEmpty().trim().trimEnd('/')
-        if (base.isEmpty()) return t("لم يتم ضبط عنوان ESP32 في الإعدادات.", "The ESP32 address is not set.")
-        if (!base.startsWith("http")) base = "http://$base"
-        val key = prefs.getString("home_key", "").orEmpty().trim()
-        val url = "$base/relay?id=${Uri.encode(id)}&state=${if (on) "on" else "off"}" +
-            if (key.isNotEmpty()) "&key=${Uri.encode(key)}" else ""
+        if (findDevice(name) == null) return t("الجهاز \"$name\" غير مضاف في الإعدادات.", "The device \"$name\" is not in settings.")
         Thread {
-            val ok = try {
-                val con = URL(url).openConnection() as HttpURLConnection
-                con.connectTimeout = 4000
-                con.readTimeout = 4000
-                val code = con.responseCode
-                con.disconnect()
-                code in 200..299
-            } catch (e: Exception) {
-                false
-            }
-            if (!ok) main.post {
-                val problem = t("لم أستطع الوصول إلى $name.", "I could not reach $name.")
-                log("${Brand.NAME}: $problem")
-                say(problem)
-            }
+            val problem = homeNow(name, on)
+            main.post { respond(problem ?: if (on) t("شغّلت $name.", "$name is on.") else t("طفّيت $name.", "$name is off.")) }
         }.start()
-        return if (on) t("حاضر، شغّلت $name.", "OK, $name is on.") else t("حاضر، طفّيت $name.", "OK, $name is off.")
+        return ""
     }
 
     // ------------------------------------------------------------------ calls and messages
