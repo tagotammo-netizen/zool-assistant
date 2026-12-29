@@ -251,7 +251,7 @@ class JarvisService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         if (learning != null) watch(event)
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) event.packageName?.toString()?.let { noteFront(it) }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { main.removeCallbacks(frontLook); main.postDelayed(frontLook, 400) }
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && switches?.running == true)
             main.postDelayed({ switches?.refresh() }, 500)
         if (head?.running != true) return
@@ -6041,6 +6041,7 @@ class JarvisService : AccessibilityService() {
     }
 
     private fun execute(c: Cmd): String {
+        noteFront(inFront())                             // before the screen changes
         val ok = t("حاضر.", "Done.")
         if (needsSecret(c)) {
             secretPending = { execute(c) }
@@ -6684,10 +6685,18 @@ class JarvisService : AccessibilityService() {
     private var frontApp = ""
     private var beforeApp = ""
     private val isApp = HashMap<String, Boolean>()
-    private val launcherApp by lazy { packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName }
+    private val launchers by lazy { packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+        .map { it.activityInfo.packageName }.toSet() - "com.android.settings" }      // the settings have a stand-in home for the first start
+    private val frontLook = Runnable { noteFront(inFront()) }
+
+    /** The app whose screen the person is in. (A window's own event can come from a widget on the home screen.) */
+    private fun inFront(): String = try {
+        windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }?.root?.packageName?.toString()
+            ?: rootInActiveWindow?.packageName?.toString()
+    } catch (_: Exception) { null }.orEmpty()
 
     private fun noteFront(pkg: String) {
-        if (pkg == frontApp || pkg == packageName || pkg == launcherApp) return
+        if (pkg.isEmpty() || pkg == frontApp || pkg == packageName || pkg in launchers) return
         if (!isApp.getOrPut(pkg) { packageManager.getLaunchIntentForPackage(pkg) != null }) return
         if (frontApp.isNotEmpty()) beforeApp = frontApp
         frontApp = pkg
@@ -6695,7 +6704,7 @@ class JarvisService : AccessibilityService() {
 
     /** On the home screen: the app that was just left. Inside an app: the one before it. */
     private fun lastAppAgain(): String {
-        val now = rootInActiveWindow?.packageName?.toString()
+        val now = inFront()
         val pkg = (if (now == frontApp) beforeApp else frontApp).ifEmpty { return t("ما فتحت تطبيق قبل دا.", "There was no app before this one.") }
         val go = packageManager.getLaunchIntentForPackage(pkg) ?: return t("ما قدرت أفتحو.", "I could not open it.")
         startActivity(go.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -6704,8 +6713,8 @@ class JarvisService : AccessibilityService() {
 
     /** Android lets no app close another: the person's own way is used, the card in "recent apps". Only the card with this app's name. */
     private fun closeApp(): String {
-        val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
-        if (pkg.isEmpty() || pkg == launcherApp) return t("ما في تطبيق مفتوح قدامك.", "No app is open.")
+        val pkg = inFront()
+        if (pkg.isEmpty() || pkg in launchers) return t("ما في تطبيق مفتوح قدامك.", "No app is open.")
         val name = appName(pkg)
         if (pkg == packageName || !performGlobalAction(GLOBAL_ACTION_RECENTS)) {
             performGlobalAction(GLOBAL_ACTION_HOME); return t("طلعت منو.", "Left it.") }
