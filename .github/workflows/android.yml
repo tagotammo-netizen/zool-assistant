@@ -133,6 +133,21 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: bash .github/phone-test.sh
+      - name: Pillow
+        if: ${{ !cancelled() && matrix.api == 36 }}
+        run: pip install -q pillow || pip install -q --break-system-packages pillow
+      - name: Screen 2-home
+        if: ${{ !cancelled() && matrix.api == 36 }}
+        run: python3 .github/shot.py 2-home
+      - name: Screen 3-features
+        if: ${{ !cancelled() && matrix.api == 36 }}
+        run: python3 .github/shot.py 3-features
+      - name: Screen 12-home-listening
+        if: ${{ !cancelled() && matrix.api == 36 }}
+        run: python3 .github/shot.py 12-home-listening
+      - name: Screen 13-board
+        if: ${{ !cancelled() && matrix.api == 36 }}
+        run: python3 .github/shot.py 13-board
       - uses: actions/upload-artifact@v6
         if: always()
         with:
