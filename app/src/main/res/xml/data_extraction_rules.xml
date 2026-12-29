@@ -2,14 +2,17 @@
 <!--
    What Android 12+ backs up. Settings and the person's recordings are kept; left out:
    the voiceprint model (28 MB, downloaded again when needed: a backup over 25 MB is not made at all)
+   the offline listening model (365 MB, the same reason),
    and the message memory (lifelog), which Zol promises never leaves the phone.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="voiceprint/" />
+        <exclude domain="external" path="offline_ear/" />
         <exclude domain="file" path="lifelog.txt" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="voiceprint/" />
+        <exclude domain="external" path="offline_ear/" />
     </device-transfer>
 </data-extraction-rules>

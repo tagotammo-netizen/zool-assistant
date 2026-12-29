@@ -124,7 +124,7 @@ object Brand {
 object Commands {
     private val WAKE = setOf("جوني", "جونى", "جونيي", "جوني", "جونيه", "جون", "جني", "جوناي", "جونيا", "johnny", "jonny", "johnie", "joni", "jony", "johny", "جارفيس", "جارفس", "جرفيس", "جارفيز", "جافيس", "جارفز", "jarvis")
     /** Ways the recogniser writes "زول". */
-    private val ZOL = setOf("زول", "زوول", "زولل", "زل", "zol", "zool", "zoul", "zole")
+    private val ZOL = setOf("زول", "زوول", "زولل", "زل", "ذول", "ظول", "زولا", "zol", "zool", "zoul", "zole")
 
     /** The word the person calls the assistant by, as shown in hints. Set from settings ("wake_word"). */
     @Volatile var wakeWord: String = "زول"
@@ -327,6 +327,7 @@ object Commands {
         listOf("اخف الزر", "اخفي الزر", "شيل الزر", "hide button", "hide the button") to Cmd.Bubble(false),
         listOf("اظهر الزر", "ورني الزر", "رجع الزر", "show button", "show the button") to Cmd.Bubble(true),
         listOf("وقف الاستماع", "توقف عن الاستماع", "اوقف الاستماع", "stop listening") to Cmd.StopListening,
+        listOf("كم الساعه", "الساعه كم") to Cmd.Time,
         listOf("اقفل الشاشه", "قفل الشاشه", "اقفل التلفون", "اقفل الهاتف", "اقفل الجوال", "lock screen", "lock the screen") to Cmd.Global("lock"),
         listOf("صور الشاشه", "لقطه شاشه", "سكرين شوت", "screenshot") to Cmd.Global("screenshot"),
         listOf("وقف التحكم بالراس", "اوقف التحكم بالراس", "اقفل التحكم بالراس", "الغ التحكم بالراس", "وقف الماوس", "اقفل الماوس",
@@ -1024,8 +1025,8 @@ object Commands {
         return null
     }
 
-    /** Modes that take over listening (the prayer beads, ringing...) start only when said plainly. */
-    private fun neverGuessed(cmd: Cmd) = cmd is Cmd.Tasbeeh || cmd is Cmd.Sleep || cmd is Cmd.FindPhone ||
+    /** Locking the phone, and modes that take over listening (the prayer beads, ringing...), only when said plainly. */
+    private fun neverGuessed(cmd: Cmd) = cmd == Cmd.Global("lock") || cmd is Cmd.Tasbeeh || cmd is Cmd.Sleep || cmd is Cmd.FindPhone ||
         cmd is Cmd.TranslateMode || cmd is Cmd.KeepScreen || cmd is Cmd.Rotate || cmd is Cmd.Dim || cmd is Cmd.VoiceNote || cmd is Cmd.Pc ||
         cmd is Cmd.Eyes || cmd is Cmd.Captions
 
@@ -1034,13 +1035,19 @@ object Commands {
         if (wordCount > 3) return null
         val k = skeleton(t)
         if (k.length < 4) return null
+        var best: Cmd? = null
+        var far = 2
+        var clash = false
         for ((phrases, cmd) in FIXED) for (p in phrases) {
             if (cmd is Cmd.Emergency || cmd is Cmd.StopListening || cmd is Cmd.Send || cmd is Cmd.ClearText || cmd is Cmd.Mute ||
                 cmd is Cmd.Train || cmd is Cmd.Bubble || cmd is Cmd.Head || neverGuessed(cmd)) continue
             val pk = skeleton(p)
-            if (pk.length >= 4 && pk[0] == k[0] && distance(pk, k) <= 1) return cmd
+            if (pk.length < 4 || pk[0] != k[0]) continue
+            val d = distance(pk, k)
+            // the nearest wins, not the first in the list; two commands equally near: better to ask than to do the wrong one
+            if (d < far) { far = d; best = cmd; clash = false } else if (d == far && d <= 1 && cmd != best) clash = true
         }
-        return null
+        return best.takeIf { !clash }
     }
 
     /**

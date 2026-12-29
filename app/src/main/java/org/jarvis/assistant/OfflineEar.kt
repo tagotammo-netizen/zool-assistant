@@ -157,8 +157,8 @@ class OfflineEar(private val context: Context) {
         val r = recognizer ?: return ""
         val stream = r.createStream()
         try {
-            // half a second of silence at the end: a very short word ("نعم") is too short for the model alone
-            stream.acceptWaveform(samples + FloatArray(rate / 2), rate)
+            // a sound under a second is filled with silence: the model refuses very short ones
+            stream.acceptWaveform(if (samples.size < rate) samples.copyOf(rate) else samples, rate)
             r.decode(stream)
             return r.getResult(stream).text.trim()
         } finally {

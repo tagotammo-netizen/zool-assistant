@@ -112,4 +112,21 @@ class GeminiEarTest {
         assertEquals("افتح واتساب", cleanHeard("«افتح واتساب»")); assertEquals("", cleanHeard("Þú lofta hálf á whatsapp."))
         assertEquals("زول افتح whatsapp", cleanHeard("زول افتح whatsapp")); assertEquals("", cleanHeard("你好 زول")); assertEquals("", cleanHeard(".."))
     }
+
+    /** What the offline model really wrote for clear sentences: the meaning must survive, and nothing wrong may happen. */
+    @Test fun misheardSentences() {
+        fun cmd(s: String) = Commands.stripWake(s)?.let { Commands.parse(it) }
+        assertEquals(Cmd.Time, cmd("زول كم الشاعة"))
+        assertTrue(cmd("زول كمي الشاع") != Cmd.Global("lock"))
+        assertEquals("افتح الواتساب", Commands.stripWake("ذول افتح الواتساب"))
+        assertEquals(Cmd.Global("lock"), cmd("زول اقفل الشاشة"))
+        assertNull(Commands.stripWake("طول البال كويس"))
+        assertNull(Commands.stripWake("شفت ذول هناك قبيل"))
+    }
+
+    @Test fun keysNeverGoInTheReport() {
+        val text = Report.build(Report.Input("1", "x", "16", emptyList(), 0, null, emptyList(),
+            mapOf("gemini_key" to "AIzaSECRET", "ai_key" to "gsk_SECRET", "some_new_key" to "SECRET", "tones" to "true")))
+        assertFalse(text.contains("SECRET")); assertTrue(text.contains("tones"))
+    }
 }

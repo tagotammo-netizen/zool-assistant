@@ -18,7 +18,7 @@ object Report {
     )
 
     /** Settings that may hold private things are never put in the report. */
-    private val PRIVATE = setOf("ai_key", "stt_key", "emergency_number", "ntfy_topic", "remote_topic", "remote_pin", "home_key",
+    private val PRIVATE = setOf("ai_key", "stt_key", "gemini_key", "emergency_number", "ntfy_topic", "remote_topic", "remote_pin", "home_key",
         "home_base", "prayer_lat", "prayer_lon", "secret", "aac_custom", "kb_words", "memory", "phrases",
         "habits", "habits_offered", "habits_refused", "macros", "plans", "voiceprint", "bank_phrases",
         // names of people, what the person said or takes, the TV's address and key, where they live
@@ -38,7 +38,7 @@ object Report {
         if (i.stopsToday > 0) out.append("وقف فجأة اليوم: ${i.stopsToday} مرة\n")
         out.append("\nالحالة:\n")
         for ((name, state) in i.checks) out.append("• $name: $state\n")
-        val shown = i.settings.filterKeys { k -> PRIVATE.none { k.startsWith(it) } }
+        val shown = i.settings.filterKeys { k -> !k.endsWith("_key") && PRIVATE.none { k.startsWith(it) } }
         if (shown.isNotEmpty()) out.append("\nالإعدادات: ").append(shown.entries.joinToString(", ") { "${it.key}=${it.value}" }).append('\n')
         if (!i.crash.isNullOrBlank()) out.append("\nآخر خطأ:\n").append(i.crash.lines().take(25).joinToString("\n")).append('\n')
         if (i.events.isNotEmpty()) {
