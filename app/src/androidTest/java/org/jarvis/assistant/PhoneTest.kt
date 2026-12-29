@@ -45,7 +45,8 @@ class PhoneTest {
 
     private fun history(): List<String> { var l = emptyList<String>(); inst.runOnMainSync { l = JarvisService.history.toList() }; return l }
 
-    private fun front() = Regex("mCurrentFocus=.*? ([\\w.]+)/").find(sh("dumpsys window"))?.groupValues?.get(1).orEmpty()
+    /** The app whose screen is in front. (The focused window can be the emulator's own "launcher is not responding" box.) */
+    private fun front() = Regex("(?:topResumedActivity|mResumedActivity)[=:].*? ([\\w.]+)/").find(sh("dumpsys activity activities"))?.groupValues?.get(1).orEmpty()
 
     /** Say (type) a command and give back what Zol answered. */
     private fun say(text: String, ms: Long = 900): List<String> {
@@ -68,6 +69,7 @@ class PhoneTest {
         }
         wait("The service did not start") { JarvisService.instance != null }
         assertNull("Zol crashed before: ${prefs.getString("last_crash", "")}", prefs.getString("last_crash", null))
+        sh("settings put global hide_error_dialogs 1")
         prefs.edit().putBoolean("auto_update", false).commit()
     }
 
