@@ -545,7 +545,10 @@ class PhoneTest {
             fun walk(n: android.view.accessibility.AccessibilityNodeInfo?, d: Int) { if (n == null || d > 25) return
                 if (n.isCheckable || !n.text.isNullOrEmpty()) tree.append("$d ${n.className?.toString()?.substringAfterLast('.')} '${n.text ?: ""}' '${n.contentDescription ?: ""}' chk=${n.isCheckable} on=${n.isChecked} vis=${n.isVisibleToUser}; ")
                 for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
-            walk(JarvisService.instance!!.rootInActiveWindow, 0) }
+            walk(JarvisService.instance!!.rootInActiveWindow, 0)
+            JarvisService.instance!!.windows.forEach { w -> tree.append("| window ${w.type} active=${w.isActive} ${w.root?.packageName} kids=${w.root?.childCount}") } }
+        tree.append("| front=${front()} | ").append(sh("dumpsys activity activities").lines().filter { "Resumed" in it }.joinToString())
+        shot("14-wifi")
         wait("Wi-Fi did not change, wifi=${wifi()} $tree", 20_000) { wifi() != before && history().any { "الواي فاي" in it && "زول:" in it } }
         android.util.Log.i("ZolTest", "wifi: ${history()}")
         say("$back الواي فاي", 500)
