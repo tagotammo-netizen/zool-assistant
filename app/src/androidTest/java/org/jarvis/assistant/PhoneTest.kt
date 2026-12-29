@@ -175,6 +175,20 @@ class PhoneTest {
         prefs.edit().remove("gemini_key").remove("ai_gemini").commit()
     }
 
+    /** The live conversation on a real system: asked for without a key, then with a wrong one, it says why and gives the microphone back. */
+    @Test fun h2_liveTalkFailsPlainlyAndCleansUp() {
+        prefs.edit().remove("gemini_key").commit()
+        assertTrue("${say("المحادثة الحية")}", history().any { it.contains("مفتاح") })
+        open(MainActivity::class.java)
+        prefs.edit().putString("gemini_key", "AIzaSyWrongWrongWrongWrongWrongWrongWro").putBoolean("ai_gemini", true).putBoolean("ai_screen", true).commit()
+        say("المحادثة الحية", 1500)
+        wait("The refusal was not told", 25_000) { history().any { it.contains("انتهت المحادثة") } }
+        assertTrue("${history()}", history().any { it.contains("المفتاح") || it.contains("اتقطعت") })
+        assertFalse("المحادثة" in JarvisService.instance!!.running())
+        prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").commit()
+        healthy("live talk")
+    }
+
     @Test fun i_keyBoxAndOtherScreensOpen() {
         val a = open(MainActivity::class.java)
         inst.runOnMainSync { a.findViewById<View>(R.id.btnGeminiKey).performClick() }

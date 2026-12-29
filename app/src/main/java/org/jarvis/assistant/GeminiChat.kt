@@ -87,7 +87,7 @@ class GeminiChat(private val base: String = "https://generativelanguage.googleap
             append("}}")
         }
 
-        private fun q(s: String) = buildString {
+        internal fun q(s: String) = buildString {
             append('"')
             for (c in s) when {
                 c == '"' || c == '\\' -> append('\\').append(c)

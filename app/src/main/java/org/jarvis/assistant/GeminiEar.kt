@@ -147,7 +147,7 @@ class GeminiEar(private val host: String = "generativelanguage.googleapis.com", 
     companion object {
         /** The newest first; the next one is tried when Google says a model does not exist. */
         val MODELS = listOf("gemini-transcribe-live-1", "gemini-3.5-transcribe-live")
-        private const val PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
+        internal const val PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
         const val QUIET_MS = 4_000L
         private const val MAX_SESSION_NS = 9 * 60 * 1_000_000_000L       // Google ends a session after ten minutes
 
@@ -194,7 +194,7 @@ class GeminiEar(private val host: String = "generativelanguage.googleapis.com", 
     }
 
     /** A small WebSocket client: text out, text in, one reader. */
-    private class Ws(private val sock: Socket) {
+    internal class Ws(private val sock: Socket) {
         private val input: InputStream = sock.getInputStream().buffered()
         private val out = sock.getOutputStream()
 
@@ -211,8 +211,7 @@ class GeminiEar(private val host: String = "generativelanguage.googleapis.com", 
             }
             b.write(mask)
             for (i in data.indices) b.write(data[i].toInt() xor mask[i % 4].toInt())
-            out.write(b.toByteArray())
-            out.flush()
+            synchronized(out) { out.write(b.toByteArray()); out.flush() }
         }
 
         private fun byte(): Int = input.read().also { if (it < 0) throw IOException("closed") }

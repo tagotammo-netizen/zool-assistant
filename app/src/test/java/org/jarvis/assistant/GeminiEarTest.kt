@@ -9,7 +9,7 @@ import kotlin.concurrent.thread
 class GeminiEarTest {
 
     /** A small stand-in for Google: [script] gets each text message of a connection and returns the answers; null ends it. */
-    private class Fake(val script: (connection: Int, message: String) -> List<String>?) {
+    internal class Fake(val script: (connection: Int, message: String) -> List<String>?) {
         val server = ServerSocket(0)
         val seen = java.util.Collections.synchronizedList(ArrayList<String>())
         @Volatile var connections = 0

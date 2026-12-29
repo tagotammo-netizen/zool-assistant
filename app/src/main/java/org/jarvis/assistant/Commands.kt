@@ -73,6 +73,7 @@ sealed class Cmd {
     data class Pc(val what: String, val text: String = "") : Cmd()   // the phone as a computer's mouse and keyboard
     data class Eyes(val on: Boolean) : Cmd()                 // winks drive the switch scanning
     object StopAll : Cmd()                                   // every feature that is running stops
+    data class Talk(val on: Boolean) : Cmd()                 // a live conversation with Gemini
     data class VoicePrint(val what: String) : Cmd()          // learn, on, off: only the person's voice gives commands
     data class Correct(val text: String) : Cmd()             // "لا قصدي …": what the last sentence meant
     data class AskMemory(val question: String) : Cmd()       // "أحمد قال لي شنو امبارح؟"
@@ -809,6 +810,9 @@ object Commands {
             "send the last photo to", "send my last photo to")?.let { r -> Fun.voiceTarget(r).takeIf { it.isNotBlank() }?.let { return Cmd.SendPhoto(trimTail(it)) } }
         if (LifeLog.isQuestion(t)) return Cmd.AskMemory(t)
         rest(w, "اقرا رسايل", "اقرا لي رسايل", "اقرا رسائل", "رسايل")?.let { r -> if (r.isNotBlank() && words(r).size <= 3) return Cmd.AskMemory("رسايل $r") }
+        if (t in setOf("المحادثه الحيه", "محادثه حيه", "ابدا المحادثه", "ابدا محادثه", "اتكلم معاي", "اتكلم معي", "تكلم معاي", "خلينا نتكلم",
+                "عايز اتكلم معاك", "داير اتكلم معاك", "دردش معاي", "نتونس", "ونسني", "live talk", "talk to me")) return Cmd.Talk(true)
+        if (t in setOf("اقفل المحادثه", "وقف المحادثه", "انهي المحادثه", "اقفل المحادثه الحيه", "end the conversation")) return Cmd.Talk(false)
         if (t in setOf("اتعلم صوتي", "اعرف صوتي", "بصمه صوتي", "سجل بصمه صوتي", "سجل صوتي عشان تعرفني", "learn my voice")) return Cmd.VoicePrint("learn")
         if (t in setOf("اسمع اي زول", "اي زول", "اي واحد", "كل الناس", "اسمع كل الناس", "وقف بصمه الصوت", "اقفل بصمه الصوت", "listen to anyone")) return Cmd.VoicePrint("off")
         if (t in setOf("اسمع صوتي بس", "شغل بصمه الصوت", "only my voice")) return Cmd.VoicePrint("on")

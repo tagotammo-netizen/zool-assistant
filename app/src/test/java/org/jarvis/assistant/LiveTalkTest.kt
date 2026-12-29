@@ -1,0 +1,93 @@
+package org.jarvis.assistant
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.Collections
+
+class LiveTalkTest {
+    private class Seen : LiveTalk.Events {
+        val log: MutableList<String> = Collections.synchronizedList(ArrayList())
+        var tool: (String, String, Map<String, String>) -> Unit = { _, _, _ -> }
+        override fun ready() { log.add("ready") }
+        override fun voice(pcm24k: ByteArray) { log.add("voice ${pcm24k.size}") }
+        override fun interrupted() { log.add("interrupted") }
+        override fun heard(text: String) { log.add("heard $text") }
+        override fun said(text: String) { log.add("said $text") }
+        override fun turnOver() { log.add("over") }
+        override fun tool(id: String, name: String, args: Map<String, String>) { log.add("tool $name $args"); tool.invoke(id, name, args) }
+        override fun cancelled(ids: List<String>) { log.add("cancelled $ids") }
+        override fun ended(why: GeminiEar.Refused?) { log.add("ended ${why?.busy} ${why?.keyWrong}") }
+        fun wait(what: String) { val end = System.nanoTime() + 6_000_000_000L; while (System.nanoTime() < end) { if (log.toList().any { it.startsWith(what) }) return; Thread.sleep(10) }; fail("no $what in $log") }
+    }
+    private val ready = """{"setupComplete":{}}"""
+    private fun talk(f: GeminiEarTest.Fake, e: Seen) = LiveTalk(e, "127.0.0.1", f.server.localPort, tls = false)
+
+    @Test fun aWholeTurn() {
+        val f = GeminiEarTest.Fake { _, m -> when {
+            m.contains("\"setup\"") -> listOf(ready)
+            m.contains("audio/pcm") -> listOf("""{"serverContent":{"inputTranscription":{"text":"كم الساعة"}}}""",
+                """{"toolCall":{"functionCalls":[{"id":"c1","name":"act","args":{"action":"tap","n":7}}]}}""")
+            m.contains("toolResponse") -> listOf("""{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AAAA"}}]},"outputTranscription":{"text":"تلاتة"}}}""",
+                """{"serverContent":{"turnComplete":true}}""")
+            else -> emptyList() } }
+        val e = Seen(); val t = talk(f, e)
+        e.tool = { id, name, _ -> t.answer(id, name, "قال \"تم\"\nسطر") }
+        t.start("k", "أنت زول"); e.wait("ready")
+        t.audio(ByteArray(3200)); e.wait("over"); t.stop()
+        assertTrue("${e.log}", "tool act {action=tap, n=7}" in e.log)
+        assertTrue("voice 3" in e.log && "said تلاتة" in e.log && "heard كم الساعة" in e.log)
+        val answer = GeminiChat.Json.parse(f.seen.first { it.contains("toolResponse") }) as Map<*, *>
+        assertTrue(answer.toString().contains("id=c1"))
+    }
+
+    @Test fun googleAsksForANewConnectionAndTheTalkGoesOn() {
+        val f = GeminiEarTest.Fake { c, m -> when {
+            m.contains("\"setup\"") && c == 1 -> listOf(ready, """{"sessionResumptionUpdate":{"newHandle":"H1","resumable":true}}""", """{"goAway":{"timeLeft":"5s"}}""")
+            m.contains("\"setup\"") -> listOf(ready, """{"serverContent":{"outputTranscription":{"text":"لسه معاك"}}}""")
+            else -> emptyList() } }
+        val e = Seen(); val t = talk(f, e)
+        t.start("k", "s"); e.wait("said لسه معاك"); t.stop()
+        assertTrue("picked up where it was", f.seen.last { it.contains("\"setup\"") }.contains("\"handle\":\"H1\""))
+        assertEquals("greets once", 1, e.log.count { it == "ready" })
+    }
+
+    @Test fun theFreeLimitEndsItAtOnce() {
+        val f = GeminiEarTest.Fake { _, _ -> listOf("CLOSEYou exceeded your current quota") }
+        val e = Seen(); talk(f, e).start("k", "s"); e.wait("ended true")
+        assertEquals(1, f.connections)
+    }
+
+    @Test fun anOlderModelWhenTheNewestIsNotThere() {
+        val f = GeminiEarTest.Fake { _, m -> if (m.contains(LiveTalk.MODELS[0])) listOf("CLOSEmodels/x is not found for API version v1beta") else listOf(ready) }
+        val e = Seen(); val t = talk(f, e); t.start("k", "s"); e.wait("ready"); t.stop()
+        assertTrue(f.seen.any { it.contains(LiveTalk.MODELS[1]) })
+    }
+
+    @Test fun aLostNetworkIsGivenUpAfterAFewTries() {
+        val f = GeminiEarTest.Fake { _, _ -> null }
+        val e = Seen(); talk(f, e).start("k", "s"); e.wait("ended")
+        assertEquals(3, f.connections)
+    }
+
+    @Test fun theSetupIsProperJson() {
+        val s = GeminiChat.Json.parse(LiveTalk.setup("m", "قل \"نعم\"\nوبس", "h")) as Map<*, *>
+        val setup = s["setup"] as Map<*, *>
+        val tools = ((setup["tools"] as List<*>)[0] as Map<*, *>)["functionDeclarations"] as List<*>
+        assertEquals(listOf("command", "look", "act", "end_talk"), tools.map { (it as Map<*, *>)["name"] })
+        assertTrue(tools.all { (it as Map<*, *>)["behavior"] == "BLOCKING" })
+    }
+
+    @Test fun goodbyeAndHowToStart() {
+        assertTrue(LiveTalk.isGoodbye("خلاص.")); assertTrue(LiveTalk.isGoodbye("مع السلامة يا زول".removeSuffix(" يا زول")))
+        assertFalse(LiveTalk.isGoodbye("خلاص افتح الواتساب"))
+        assertEquals(Cmd.Talk(true), Commands.parse("المحادثة الحية")); assertEquals(Cmd.Talk(true), Commands.parse("اتكلم معاي"))
+        assertEquals(Cmd.Talk(false), Commands.parse("اقفل المحادثة"))
+    }
+
+    /** The commands the model is told about must be ones Zol knows. */
+    @Test fun theCommandsTaughtToTheModelWork() {
+        for (c in listOf("افتح الواتساب", "اتصل ب احمد", "ارسل رساله ل احمد تقول جاي", "ارسل لاحمد واتساب تقول جاي", "رد بتمام", "منبه الساعه 7 30", "موقت 5 دقائق",
+            "ذكرني بالدوا الساعه 8", "ولع المروحه", "ولع الكشاف", "علي الصوت", "اقرا الاشعارات", "البطاريه", "كم الساعه", "الصلاه الجايه", "شغل سوره الكهف", "التقط صوره", "الرئيسيه", "ارجع"))
+            assertEquals(c, 1, Commands.parseAll(c).size)
+    }
+}

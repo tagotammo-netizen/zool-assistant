@@ -76,6 +76,8 @@ class MicGate(
 
     /** Record whole sentences here instead of feeding a recogniser (for transcription in the cloud). */
     @Volatile var captureMode = false
+    /** Gets every moment of sound while the microphone is open to the person (for the live conversation). */
+    @Volatile var tap: ((ByteArray) -> Unit)? = null
     private var capture: Sound? = null
     private val voiceStart = VoiceStart()
     private var captureStart = 0L
@@ -183,6 +185,7 @@ class MicGate(
                 // a very quiet microphone is made louder for the detector too, or it misses half of what is said
                 voice.feed(if (gain > 1.5) buf.copyOf(n).also { SpeechGate.amplify(it, n, gain) } else buf, n)
             } catch (_: Throwable) {}
+            if (!muted) tap?.invoke(buf.copyOf(n).also { SpeechGate.amplify(it, n, gain) })
             val out = sink
             if (out != null) {
                 if (now > sinkUntil) { detach(); continue }
