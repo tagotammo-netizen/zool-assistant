@@ -96,6 +96,7 @@ class JarvisService : AccessibilityService() {
         private const val MARK = 0xFFD5006D.toInt()              // the numbers on the picture: a colour few apps use
         /** For the tests on a phone: a stand-in for Google on this port of the phone itself. */
         internal var testServer: Int? = null
+        internal var testChat: Int? = null
         var onLog: ((String) -> Unit)? = null
         val history = ArrayList<String>()
         private const val CHANNEL = "jarvis_listening"
@@ -127,6 +128,7 @@ class JarvisService : AccessibilityService() {
             ذكرني ب<text> الساعه <hour> | ارسل ل<name> واتساب تقول <text> | رد ب<text> | الشبكه | اقرا المقال | ايقاف مؤقت |
             الاغنيه التاليه | التقط صوره | افتح محادثه <name> | اجب | ارفض | اقرا الاشعارات | شغل مشهد <name>
             Two commands can be joined with the word ثم.
+            If it is about something on the screen or inside the app in front ("the first video", "this one", "like it"), put it in "agent" too, even for one press.
             If the request needs SEVERAL steps inside apps (for example: find something, fill a form, reply to the last message),
             put the whole goal in "agent" instead of "command".
             Otherwise answer the question briefly (at most two short sentences) in the user's own language and dialect.
@@ -997,6 +999,8 @@ class JarvisService : AccessibilityService() {
             talk != null && ear?.active == true && ear?.muted != true -> "محادثة حية: اتكلم عادي، من غير كلمة «${Commands.wakeWord}»"
             speaking() -> "بتكلم… قول «وقف» لو داير أسكت"
             cloudBusy -> "سامعك… بكتب كلامك"
+            agentQuick && agentOn -> "بعاين الشاشة وبنفّذ…"
+            now < followUntil -> "بسمعك من غير «يا زول» لثواني"
             micSilentSince != 0L -> "المايك ما واصل لزول: في تطبيق تاني ماسكو، أو أندرويد مانعو"
             useOfflineEar() -> null
             now < noStartBefore -> "محرك Google رافض الطلبات، بستنى شوية"
@@ -2718,6 +2722,11 @@ class JarvisService : AccessibilityService() {
      * screen goes through the agent's own rules, so sending, paying and permissions still wait for a yes that Zol
      * itself hears, and secret fields are never filled.
      */
+    private fun appCalled(name: String): String? {
+        val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        return Commands.matchApp(name, apps.map { it.loadLabel(packageManager).toString() })?.let { apps[it].activityInfo.packageName }
+    }
+
     private fun talkClient(events: LiveTalk.Events) = testServer?.let { LiveTalk(events, "127.0.0.1", it, false) } ?: LiveTalk(events)
 
     private fun startTalk(): String {
@@ -4027,6 +4036,55 @@ class JarvisService : AccessibilityService() {
         return t("حاضر، سأنفذ المهمة خطوة خطوة. قل: توقف، أو انتظر، في أي وقت.", "On it, step by step. Say stop or wait at any time.")
     }
 
+    // ---- the ordinary "يا زول" understands what is on the screen too, like the live conversation
+
+    private var agentQuick = false                       // something said about the screen in front, not a task by name
+    private var agentMaybe = false                       // heard without the wake word: it may not be for Zol
+    private var agentLast = false
+    private var agentBefore: List<String> = emptyList()
+    private val justBefore = ArrayDeque<Pair<Long, String>>()
+
+    private fun noteBefore(line: String) {
+        justBefore.addLast(SystemClock.elapsedRealtime() to line)
+        while (justBefore.size > 6) justBefore.removeFirst()
+    }
+
+    private fun canSee() = talk == null && learning == null && aiReady() && prefs.getBoolean("agent_on", false) && prefs.getBoolean("ai_screen", false) && online()
+
+    private fun inAnApp() = inFront().let { it.isNotEmpty() && it !in launchers && it != packageName }
+
+    /** Look at the screen and do it, step by step, with the agent's own rules: sending, paying and secrets are as guarded as ever. */
+    private fun startSeeing(said: String, maybe: Boolean = false, opened: Boolean = false) {
+        agentEnd()
+        agentOn = true
+        agentQuick = true
+        agentMaybe = maybe
+        agentLast = false
+        val now = SystemClock.elapsedRealtime()
+        agentBefore = justBefore.filter { now - it.first < 180_000 }.map { it.second }.filter { !it.endsWith(": $said") }.takeLast(4)
+        agentGoal = said
+        agentStep = 0
+        agentBegan = now
+        agentFails = 0
+        agentTyped = ""
+        agentNote = ""
+        agentWatch = LoopWatch()
+        agentDone.clear()
+        agentSteps = null
+        log("بعاين الشاشة: $said")
+        if (!maybe) { beep(2); pointerSay("بعاين الشاشة…") }
+        val run = agentRun
+        if (opened) main.postDelayed({ whenSettled { if (run == agentRun && agentOn) agentTick() } }, 700) else agentNext(100)
+    }
+
+    @Volatile private var followUntil = 0L               // just after a command on the screen: the next one needs no "يا زول"
+    private var following = false
+
+    private fun follow(reply: String) {
+        if (talk != null || !listening) return
+        followUntil = SystemClock.elapsedRealtime() + 15_000 + sayingTime(reply)
+    }
+
     /** The task is over, whatever the reason. */
     private fun agentEnd() {
         val sink = agentSink
@@ -4036,6 +4094,7 @@ class JarvisService : AccessibilityService() {
         agentOn = false
         agentPaused = false
         agentAsking = false
+        agentQuick = false; agentMaybe = false; agentLast = false
         agentGoal = ""                                   // done: the stop button must not keep showing it
         agentNodes = emptyList()
         main.removeCallbacks(agentRunnable)
@@ -4044,12 +4103,23 @@ class JarvisService : AccessibilityService() {
 
     private fun stopAgent(message: String) {
         agentSink?.let { sink -> agentSink = null; agentEnd(); sink("NOT DONE: $message"); return }
+        val quick = agentQuick
         agentEnd()
         respond(message)
+        if (quick) follow(message)                       // often a question: the answer needs no "يا زول"
     }
 
     /** The task is finished: steps that can be repeated without the model are offered as a routine that needs no internet. */
     private fun agentFinished(message: String) {
+        if (agentQuick) {
+            val nothing = agentMaybe && agentDone.isEmpty()
+            agentEnd()
+            if (nothing) { log("(كلام ما موجّه لي)"); return }
+            val said = message.ifBlank { t("تمام.", "Done.") }
+            respond(said)
+            follow(said)
+            return
+        }
         val steps = agentSteps.orEmpty().toList()
         val goal = Commands.normalize(agentGoal)
         agentEnd()
@@ -4179,11 +4249,17 @@ class JarvisService : AccessibilityService() {
             labels.add(label)
             marks.add(at.takeIf { kind != "text" || canPress(node) })
             items.add(Agent.Item(nodes.size, kind, label.ifEmpty { if (node.isEditable) "(empty field)" else Marks.NO_NAME }))
-            if (items.size >= 45) break
+            if (items.size >= 60) break
         }
-        agentNodes = nodes
-        agentLabels = labels
-        agentMarks = marks
+        // numbered as the eye reads: the first video on the screen is the first in the list
+        val tops = nodes.map { n -> Rect().also { n.getBoundsInScreen(it) } }
+        val row = maxOf(1, whole.height() / 60)
+        val order = nodes.indices.sortedWith(compareBy({ tops[it].top / row }, { -tops[it].right }))
+        val listed = order.mapIndexed { i, o -> items[o].copy(n = i + 1) }
+        items.clear(); items.addAll(listed)
+        agentNodes = order.map { nodes[it] }
+        agentLabels = order.map { labels[it] }
+        agentMarks = order.map { marks[it] }
         agentNameless = nameless
         if (secret) agentNote = (agentNote + " There is a password field on this screen: only the user may fill it.").trim()
         return items
@@ -4199,6 +4275,10 @@ class JarvisService : AccessibilityService() {
             sink("$did\n$seen")
             return
         }
+        if (agentLast) {
+            agentLast = false
+            if (agentDone.lastOrNull()?.endsWith("(screen changed)") == true) { agentFinished(""); return }
+        }
         if (agentStep >= Agent.MAX_STEPS || SystemClock.elapsedRealtime() - agentBegan > Agent.MAX_MS) {
             stopAgent(t("وصلت للحد الأقصى من الخطوات دون إكمال المهمة.", "I reached the step limit without finishing.")); return
         }
@@ -4206,21 +4286,22 @@ class JarvisService : AccessibilityService() {
         val run = agentRun
         val items = agentObserve()
         val app = rootInActiveWindow?.packageName?.toString().orEmpty()
-        val obs = Agent.observation(app, agentGoal, items, agentDone, agentStep, agentNote)
+        val obs = Agent.observation(app, agentGoal, items, agentDone, agentStep, agentNote, if (agentQuick) agentBefore else emptyList())
+        val system = Agent.SYSTEM + (if (agentQuick) "\n" + Agent.HERE else "") + (if (agentMaybe && agentDone.isEmpty()) "\n" + Agent.MAYBE else "")
         agentNote = ""
         // few readable elements (a picture, a game, a web page): the agent looks at the screen itself
         if ((items.size < 6 || agentNameless > 0) && Build.VERSION.SDK_INT >= 30 && prefs.getBoolean("agent_vision", true)) {
             screenPicture(agentMarks) { image ->
                 Thread {
-                    val raw = if (image != null) visionChat(Agent.SYSTEM + "\n" + Agent.PICTURE, obs, image, 200) ?: cloudChat(Agent.SYSTEM, obs, 200, json = true)
-                        else cloudChat(Agent.SYSTEM, obs, 200, json = true)
+                    val raw = if (image != null) visionChat(system + "\n" + Agent.PICTURE, obs, image, 200) ?: cloudChat(system, obs, 200, json = true)
+                        else cloudChat(system, obs, 200, json = true)
                     main.post { if (run == agentRun) agentAct(raw) }
                 }.start()
             }
             return
         }
         Thread {
-            val raw = cloudChat(Agent.SYSTEM, obs, 200, json = true)
+            val raw = cloudChat(system, obs, 200, json = true)
             main.post { if (run == agentRun) agentAct(raw) }
         }.start()
     }
@@ -4299,6 +4380,8 @@ class JarvisService : AccessibilityService() {
             return
         }
         agentFails = 0
+        agentLast = step.last && step.action in setOf("tap", "tap_xy", "back", "home", "open")
+        if (agentQuick && step.action !in setOf("say", "done")) pointerSay(pointerWords(step, agentLabels.getOrNull(step.n - 1).orEmpty()))
         agentDoStep(step)
     }
 
@@ -4390,7 +4473,7 @@ class JarvisService : AccessibilityService() {
             }
             "wait" -> { agentDone.add("waited"); agentNext(2500) }
             "say" -> stopAgent(step.text.ifBlank { t("لا أستطيع المتابعة.", "I cannot continue.") })
-            else -> agentFinished(step.text.ifBlank { t("تمت المهمة.", "Done.") })
+            else -> agentFinished(if (agentQuick) step.text else step.text.ifBlank { t("تمت المهمة.", "Done.") })
         }
     }
 
@@ -4403,8 +4486,8 @@ class JarvisService : AccessibilityService() {
     private class PointerView(context: Context) : View(context) {
         private val d = resources.displayMetrics.density
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFC107.toInt() }
-        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0B1B33.toInt(); style = Paint.Style.STROKE; strokeWidth = 3 * d; strokeJoin = Paint.Join.ROUND }
-        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFC107.toInt(); style = Paint.Style.STROKE; strokeWidth = 5 * d }
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0B1B33.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.8f * d; strokeJoin = Paint.Join.ROUND }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFC107.toInt(); style = Paint.Style.STROKE; strokeWidth = 3 * d }
         private val origin = IntArray(2)
         private val arrow = Path()
         var px = resources.displayMetrics.widthPixels / 2f
@@ -4412,7 +4495,7 @@ class JarvisService : AccessibilityService() {
         private var beat = 0f
         private var words = ""
         private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF20B1B33.toInt() }
-        private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 16 * d; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+        private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 12.5f * d; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
 
         fun say(text: String) { words = if (text.length > 34) text.take(33) + "…" else text; invalidate() }
         private var anim: android.animation.ValueAnimator? = null
@@ -4435,16 +4518,17 @@ class JarvisService : AccessibilityService() {
             super.onDraw(canvas)
             getLocationOnScreen(origin)
             val x = px - origin[0]; val y = py - origin[1]
-            if (beat > 0f && beat < 1f) { ring.alpha = (255 * (1 - beat)).toInt(); canvas.drawCircle(x, y, (12 + 40 * beat) * d, ring) }
+            if (beat > 0f && beat < 1f) { ring.alpha = (255 * (1 - beat)).toInt(); canvas.drawCircle(x, y, (6 + 24 * beat) * d, ring) }
             arrow.reset()
-            arrow.moveTo(x, y); arrow.lineTo(x + 2 * d, y + 40 * d); arrow.lineTo(x + 12 * d, y + 30 * d)
-            arrow.lineTo(x + 22 * d, y + 48 * d); arrow.lineTo(x + 30 * d, y + 43 * d); arrow.lineTo(x + 20 * d, y + 26 * d); arrow.lineTo(x + 34 * d, y + 24 * d)
+            val a = 0.55f * d                                // small, or it hides what it points at
+            arrow.moveTo(x, y); arrow.lineTo(x + 2 * a, y + 40 * a); arrow.lineTo(x + 12 * a, y + 30 * a)
+            arrow.lineTo(x + 22 * a, y + 48 * a); arrow.lineTo(x + 30 * a, y + 43 * a); arrow.lineTo(x + 20 * a, y + 26 * a); arrow.lineTo(x + 34 * a, y + 24 * a)
             arrow.close()
             canvas.drawPath(arrow, fill); canvas.drawPath(arrow, edge)
             if (words.isEmpty()) return
-            val w = ink.measureText(words) + 26 * d; val h = 36 * d
+            val w = ink.measureText(words) + 18 * d; val h = 26 * d
             val left = (x - w / 2).coerceIn(6 * d, maxOf(6 * d, width - w - 6 * d))
-            val top = if (y + 56 * d + h < height - 70 * d) y + 56 * d else y - h - 14 * d
+            val top = if (y + 32 * d + h < height - 70 * d) y + 32 * d else y - h - 10 * d
             val box = RectF(left, top, left + w, top + h)
             canvas.drawRoundRect(box, h / 2, h / 2, back)
             canvas.drawText(words, box.centerX(), box.centerY() - (ink.ascent() + ink.descent()) / 2, ink)
@@ -4462,7 +4546,7 @@ class JarvisService : AccessibilityService() {
             catch (e: Exception) { log("ما قدرت أظهر المؤشر: ${e.message}"); return }
         }
         v.goTo(x, y)
-        if (talk == null) main.postDelayed(pointerGone, 4_000)      // in a conversation it is always there
+        if (talk == null) main.postDelayed(pointerGone, if (agentQuick && agentOn) 20_000 else 4_000)      // in a conversation it is always there
     }
 
     /** Show where, let the eye follow, then do it (unless it was stopped meanwhile). */
@@ -4472,11 +4556,11 @@ class JarvisService : AccessibilityService() {
         main.postDelayed({ if (run == agentRun && agentOn) act() }, 450)
     }
 
-    private val pointerRest = Runnable { if (talk != null) pointer?.say("بسمعك") }
+    private val pointerRest = Runnable { pointer?.say(if (talk != null) "بسمعك" else "") }
 
     /** In a conversation: beside the arrow, what is being done or was just done. */
     private fun pointerSay(text: String) {
-        if (talk == null || text.isEmpty()) return
+        if ((talk == null && !(agentQuick && agentOn)) || text.isEmpty()) return
         if (pointer == null) resources.displayMetrics.let { showPointer(it.widthPixels * 0.72f, it.heightPixels * 0.45f) }
         pointer?.say(text)
         main.removeCallbacks(pointerRest)
@@ -4752,6 +4836,14 @@ class JarvisService : AccessibilityService() {
                 command != null -> { awakeUntil = 0L; log("سمعت: ${if (secretPending != null) "••••" else heard}"); handleText(command) }
                 followUp != null -> { awakeUntil = 0L; log("سمعت: ${if (secretPending != null) "••••" else heard}"); handleText(followUp) }
                 number != null -> { log("سمعت: ${if (secretPending != null) "••••" else heard}"); handleText(number.toString()) }   // numbers are showing
+                SystemClock.elapsedRealtime() < followUntil && ring == null && !othersPlaying() && heard.isNotBlank() && heard.trim().split(Regex("\\s+")).size <= 12 &&
+                    Commands.parse(heard).let { it == null || Commands.followable(it) } && !agentActive() -> {
+                    log("سمعت: $heard")
+                    followUntil = 0L
+                    following = true
+                    try { handleText(heard) } finally { following = false }
+                    resume(200)
+                }
                 else -> {                                // speech without the wake word: ignore it
                     if (heard.isNotBlank()) log("(بدون كلمة ${Commands.wakeWord}) سمعت: $heard")
                     resume(200)
@@ -4786,6 +4878,8 @@ class JarvisService : AccessibilityService() {
         // the person said something else: they take over (the answer to the agent's question is handled below)
         if (agentActive() && text.isNotBlank() && !(agentAsking && Commands.yesNo(text) != null)) agentEnd()
         if (text.isNotBlank() && checkSecret(text)) return
+        val byItself = following
+        if (text.isNotBlank() && secretPending == null) noteBefore("The person said: $text")
         if (text.isNotBlank() && readControl(text)) return
         main.removeCallbacks(readAdvance)
         val question = pending?.takeIf { SystemClock.elapsedRealtime() < pendingUntil }
@@ -4816,8 +4910,17 @@ class JarvisService : AccessibilityService() {
                 Macros.add(learning!!, Macros.Step("say", text = text))
             when {
                 findScene(text, exact = true) != null -> { beep(2); respond(runScene(text)) }
+                commands.isNotEmpty() && canSee() && inFront() != packageName &&
+                    Commands.needsEyes(commands, inAnApp(), { appCalled(it) != null || findDevice(it) != null }, { findByLabel(it) != null }) -> {
+                    // "افتح يوتيوب شغل الفيديو الأول": the app at once, and the rest by looking
+                    val first = (commands[0] as? Cmd.OpenApp)?.name?.let { Commands.appBefore(it) ?: it.takeIf { commands.size > 1 } }?.takeIf { appCalled(it) != null }
+                    if (first != null) log("${Brand.NAME}: ${openApp(first)}")
+                    startSeeing(text, byItself, opened = first != null)
+                }
                 commands.isNotEmpty() -> runAll(commands, 0)
                 findScene(text) != null -> { beep(2); respond(runScene(text)) }
+                byItself && canSee() -> startSeeing(text, maybe = true)
+                byItself -> resume(200)
                 aiReady() -> askAi(text)
                 else -> fallback(text)
             }
@@ -4827,6 +4930,7 @@ class JarvisService : AccessibilityService() {
     }
 
     private fun respond(reply: String) {
+        if (reply.isNotBlank() && talk == null) noteBefore("You answered: $reply")
         if (reply.isNotBlank()) log("${Brand.NAME}: $reply")
         talk?.let { t ->                                     // the conversation has its own voice: it tells what came
             val go = pending
@@ -5721,12 +5825,14 @@ class JarvisService : AccessibilityService() {
             main.postDelayed({ runAll(commands, index + 1) }, 1600)
         } else {
             respond(reply)
+            if (Commands.followable(commands[index]) && commands[index] != Cmd.Hush && !agentActive()) follow(reply)
         }
     }
 
     // ------------------------------------------------------------------ smart mode (optional language model)
 
-    private val geminiChat by lazy { GeminiChat() }
+    private val geminiChat get() = testServer?.let { GeminiChat("http://127.0.0.1:${testChat ?: it}/v1beta") } ?: realChat
+    private val realChat by lazy { GeminiChat() }
 
     /** Why the smart server did not answer last time, in the person's words; null when it did. */
     @Volatile private var smartTrouble: String? = null
@@ -5900,7 +6006,7 @@ class JarvisService : AccessibilityService() {
                 }
                 when {
                     commands.isNotEmpty() -> runAll(commands, 0)
-                    answer.agent.isNotBlank() -> respond(startAgent(answer.agent))
+                    answer.agent.isNotBlank() -> if (canSee() && inAnApp()) startSeeing(text) else respond(startAgent(answer.agent))
                     answer.reply.isNotBlank() -> respond(answer.reply)
                     else -> fallback(text)
                 }
@@ -6387,7 +6493,7 @@ class JarvisService : AccessibilityService() {
                     "home devices. For example say: Zol open WhatsApp. Or say: Zol numbers.")
             Cmd.ClearText -> clearText()
             Cmd.Send -> send()
-            is Cmd.Search -> searchHere(c.query) ?: run {
+            is Cmd.Search -> searchHere(c.query) ?: if (canSee() && inAnApp()) { startSeeing("ابحث عن ${c.query}"); "" } else run {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=" + Uri.encode(c.query)))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 ok
@@ -6451,6 +6557,7 @@ class JarvisService : AccessibilityService() {
             is Cmd.DeleteReminder -> deleteReminder(c.name)
             is Cmd.Teach -> teach(c.phrase, c.meaning)
             Cmd.Hush -> {
+                followUntil = 0L
                 stopFindPhone()
                 clipPlayer?.let { try { it.stop(); it.release() } catch (_: Exception) {} }
                 clipPlayer = null

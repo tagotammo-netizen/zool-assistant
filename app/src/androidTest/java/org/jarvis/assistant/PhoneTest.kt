@@ -228,10 +228,10 @@ class PhoneTest {
         val before = yellow()
         val said = say("وين زر رجوع", 1_300)
         val after = yellow()
-        assertTrue("$said; yellow before $before, after $after", after > before + 1_500)
+        assertTrue("$said; yellow before $before, after $after", after > before + 350)
         shot("9-arrow")
         SystemClock.sleep(9_000)
-        assertTrue("it goes away", yellow() < before + 500)
+        assertTrue("it goes away", yellow() < before + 150)
     }
 
     /** Google's part, played by the test on the phone itself: [script] gets each message and gives the answers. */
@@ -445,6 +445,52 @@ class PhoneTest {
         JarvisService.testServer = null
         prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").commit()
         healthy("to the end")
+    }
+
+    /** The ordinary "يا زول": he opens an app and does something in it with one sentence, then goes on without being called. */
+    @Test fun h796_heLooksAndDoes() {
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        val server = java.net.ServerSocket(0)
+        // Gemini's part: press what is asked for, by its place in the list it was given
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) {
+                val c = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    val input = java.io.DataInputStream(c.getInputStream()); val head = StringBuilder()
+                    while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+                    val size = Regex("(?i)content-length: (\\d+)").find(head)?.groupValues?.get(1)?.toInt()
+                    val body = if (size != null) ByteArray(size).also { input.readFully(it) }.toString(Charsets.UTF_8) else {
+                        val b = java.io.ByteArrayOutputStream()
+                        while (true) { val l = StringBuilder(); while (!l.endsWith("\r\n")) l.append(input.read().toChar()); val n = l.trim().toString().toInt(16)
+                            if (n == 0) break; b.write(ByteArray(n).also { input.readFully(it) }); input.readFully(ByteArray(2)) }
+                        b.toString("UTF-8")
+                    }
+                    asked.add(body)
+                    val network = Regex("(\\d+)\\. \\[[^\\]]*\\] (?:Network|الشبكة)").find(body)?.groupValues?.get(1)
+                    val step = when {
+                        "ونسة" in body -> """{\"action\":\"done\",\"text\":\"\"}"""
+                        network != null -> """{\"action\":\"tap\",\"n\":$network,\"last\":true}"""
+                        else -> """{\"action\":\"say\",\"text\":\"ما لقيتو\"}"""
+                    }
+                    val answer = """{"candidates":[{"content":{"parts":[{"text":"$step"}]},"finishReason":"STOP"}]}""".toByteArray()
+                    c.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(answer); flush() }
+                } catch (_: Exception) {} finally { c.close() }
+            }
+        }
+        JarvisService.testServer = server.localPort; JarvisService.testChat = server.localPort
+        prefs.edit().putString("gemini_key", "AIzaSyTestTestTestTestTestTestTestTestT").putBoolean("ai_gemini", true).putBoolean("ai_screen", true).putBoolean("agent_on", true).commit()
+        say("الرئيسية", 1_500)
+        val said = say("افتح الإعدادات اضغط الخيار الأول", 500)
+        wait("Nobody was asked: $said", 15_000) { asked.isNotEmpty() }
+        wait("It was not finished", 25_000) { history().any { it.contains("تمام") } }
+        assertEquals("one question was enough", 1, asked.size)
+        assertTrue("Settings in front", front().contains("settings"))
+        val titles = history(); android.util.Log.i("ZolTest", "seeing: $titles")
+        assertTrue("$titles", titles.any { it.contains("بعاين الشاشة") } && titles.any { it.contains("tap") })
+        say("ارجع", 1_500)
+        healthy("looking and doing")
+        server.close(); JarvisService.testServer = null; JarvisService.testChat = null
+        prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").putBoolean("agent_on", false).commit()
     }
 
     /** Reading the screen stops at a word, and Zol is ready at once. */

@@ -796,6 +796,41 @@ object Commands {
         return Cmd.Scroll(if (w[0] == "scroll") rest.none { it == "top" } else down, far = true)
     }
 
+    private val PLACE = setOf("الاول", "اول", "الاولي", "التاني", "تاني", "الثاني", "التانيه", "التالت", "الثالث", "التالته", "الرابع", "الاخير", "الاخيره", "الفوق", "التحت")
+    private val THIS = setOf("كده", "كدا", "دا", "ده", "دي", "داك", "ديك", "هو", "هي")
+    private val ACTS = setOf("شغل", "اضغط", "دوس", "افتح", "ابحث", "فتش", "اكتب", "انزل", "اطلع", "جيب", "اختار", "شوف", "اعمل", "ارسل", "رسل", "امسح", "احفظ", "play", "press", "search")
+
+    /** "يوتيوب شغل الفيديو الأول": an app, and what to do in it. The app's name, or null when it is only a name. */
+    fun appBefore(name: String): String? {
+        val w = words(name)
+        val at = w.indexOfFirst { t -> val n = normalize(t).trim(); n in ACTS || (n.startsWith("و") && n.drop(1) in ACTS) || n in setOf("ثم", "وبعدين", "بعدين") }
+        return if (at >= 1 && at < w.size - 1) w.take(at).joinToString(" ") else null
+    }
+
+    private fun placed(s: String): Boolean {
+        val w = normalize(s).split(' ').filter { it.isNotEmpty() }
+        return w.any { it in PLACE } || (w.size == 1 && w[0] in THIS) || w.zipWithNext().any { (a, b) -> a in setOf("علي", "في") && b in setOf("اليمين", "الشمال", "اليسار", "النص") }
+    }
+
+    /**
+     * Must Zol look at the screen for this, instead of taking "الفيديو الأول" for the name of an app? [installed]: is there
+     * such an app; [onScreen]: is there such a button in front; [inApp]: an app is open, not the home screen.
+     */
+    fun needsEyes(cmds: List<Cmd>, inApp: Boolean, installed: (String) -> Boolean, onScreen: (String) -> Boolean): Boolean = cmds.any { c ->
+        when (c) {
+            is Cmd.OpenApp -> placed(c.name) || appBefore(c.name) != null || (inApp && !isPronoun(c.name) &&
+                (normalize(c.name).trim() in MEDIA_THING || !installed(c.name)))
+            is Cmd.Tap -> toNumber(c.label) == null && (placed(c.label) || (cmds.size == 1 && inApp && !onScreen(c.label)))
+            is Cmd.PlayVideo -> placed(c.query) && words(c.query).size <= 2
+            else -> false
+        }
+    }
+
+    /** May be done in the moments after a command without calling Zol again: what changes the screen, and never a call or a message. */
+    fun followable(c: Cmd): Boolean = c is Cmd.Tap || c is Cmd.Scroll || c is Cmd.Type || c is Cmd.Search || c is Cmd.Media || c is Cmd.Seek || c is Cmd.Volume ||
+        c is Cmd.PlayVideo || c is Cmd.OpenApp || c === Cmd.SkipAd || c === Cmd.LastApp || c === Cmd.CloseApp || c === Cmd.Hush || c === Cmd.ReadScreen ||
+        (c is Cmd.Global && c.what in setOf("back", "home", "recents"))
+
     private val MEDIA_THING = setOf("الفيديو", "فيديو", "الاغنيه", "الغنيه", "الموسيقي", "الغنا", "المقطع", "اليوتيوب")
 
     /** "وقف الفيديو" said twice must not start it again, so stop and go on are two commands and not one switch. */
