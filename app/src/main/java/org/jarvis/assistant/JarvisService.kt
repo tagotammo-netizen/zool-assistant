@@ -205,6 +205,7 @@ class JarvisService : AccessibilityService() {
         instance = this
         Commands.setWake(prefs.getString("wake_word", "زول"))
         usePrayerPlace()
+        cleanLessons()
         initVoice()
         Thread { OfflinePack.copyDetector(this, offlineEar.dir()); OfflinePack.removeOld(this) }.start()
         main.postDelayed(habitTick, 60_000)
@@ -230,6 +231,14 @@ class JarvisService : AccessibilityService() {
         applyCareSettings()
         // work in the background: start listening by itself, without opening the app
         if (prefs.getBoolean("auto_listen", false)) listenAgainIn(1500)
+    }
+
+    /** Once: earlier versions learned commands as other commands during training ("افتح الإعدادات" as "كم الساعة"). Take those out. */
+    private fun cleanLessons() {
+        if (prefs.getBoolean("lessons_cleaned", false)) return
+        val (kept, out) = Training.clean(prefs.getString("phrases", "").orEmpty())
+        prefs.edit().putString("phrases", kept).putBoolean("lessons_cleaned", true).apply()
+        if (out.isNotEmpty()) log("شلت جمل اتحفظت بمعنى غلط من التدريب القديم: " + out.joinToString("، ") + ".")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -2343,6 +2352,8 @@ class JarvisService : AccessibilityService() {
         if (translating) add("الترجمة")
         if (beads != null) add("المسبحة")
         if (learning != null) add("التعليم")
+        if (trainQueue != null) add("التدريب")
+        if (dictating) add("الإملاء")
         if (findPlayer != null) add("الصفارة")
         if (sleepEnd != 0L) add("مؤقت النوم")
         if (dimView != null) add("التغميق")
@@ -2366,6 +2377,8 @@ class JarvisService : AccessibilityService() {
         // each one on its own: one that fails must not keep the others (or the button) going
         fun safely(step: () -> Unit) = try { step() } catch (_: Exception) {}
         safely { translating = false }
+        trainQueue = null
+        dictating = false
         safely { if (beads != null) { beads = null; main.removeCallbacks(beadsTimeout); hideBeads() } }
         safely { learning = null; main.removeCallbacks(learnTimeout) }
         safely { stopFindPhone() }
@@ -3806,8 +3819,12 @@ class JarvisService : AccessibilityService() {
                 if (beads != null) { tasbeehHeard(Commands.stripWake(heard) ?: heard); return }
                 if (captionListeners.isNotEmpty()) { caption(heard); resume(200); return }
             }
+            trainExpired()
             if (trainQueue != null && heard.isNotBlank() && list.none { Commands.isEmergency(it) }) {
                 log("سمعت: $heard")
+                // "زول افتح الواتساب" is an order, not an answer to the lesson
+                val order = list.firstOrNull { Commands.wakeAtStart(it) }?.let { Commands.stripWake(it) }
+                if (order != null && Training.judge(listOf(order), trainCurrent) == Training.Verdict.OTHER_COMMAND) { leaveTraining(); handleText(order); return }
                 trainHeard(list.map { Commands.stripWake(it) ?: it }.filter { it.isNotBlank() }.ifEmpty { list })
                 return
             }
@@ -3857,8 +3874,11 @@ class JarvisService : AccessibilityService() {
         Commands.setWake(prefs.getString("wake_word", "زول"))
         usePrayerPlace()
         if (text.isNotBlank()) prefs.edit().putBoolean("tested", true).apply()
+        trainExpired()
         if (trainQueue != null && text.isNotBlank()) {
-            if (Commands.isEmergency(text)) trainQueue = null else { trainHeard(listOf(text)); return }
+            // a button or a typed command while a lesson is open: do it, and never learn it as something else
+            if (Commands.isEmergency(text) || Training.judge(listOf(text), trainCurrent) == Training.Verdict.OTHER_COMMAND) leaveTraining()
+            else { trainHeard(listOf(text)); return }
         }
         if (text.isNotBlank() && agentWord(text)) return
         // the person said something else: they take over (the answer to the agent's question is handled below)
@@ -4691,6 +4711,7 @@ class JarvisService : AccessibilityService() {
     )
     private var trainQueue: ArrayDeque<String>? = null
     private var trainCurrent = ""
+    private var trainUntil = 0L                      // no answer until then: the lesson is over
     private var trainLearned = 0
     private var trainKnown = 0
 
@@ -4698,10 +4719,21 @@ class JarvisService : AccessibilityService() {
         trainQueue = ArrayDeque(trainTargets)
         trainLearned = 0; trainKnown = 0
         trainCurrent = trainQueue!!.removeFirst()
-        awakeUntil = SystemClock.elapsedRealtime() + 30_000
-        return "تمام، نبدأ التدريب. أقول لك أمراً وتقوله أنت بطريقتك، بدون كلمة ${Commands.wakeWord}. " +
-            "قل «التالي» لتتخطى و«خلاص» لتنهي. ${trainTargets.size} أمراً. الأول: كيف تقول «$trainCurrent»؟"
+        return trainAsk("تمام، نبدأ التدريب. أقول لك أمراً وتقوله أنت بطريقتك، بدون كلمة ${Commands.wakeWord}. " +
+            "قل «التالي» لتتخطى و«خلاص» لتنهي. ${trainTargets.size} أمراً. الأول: كيف تقول «$trainCurrent»؟")
     }
+
+    /** Give the person time to answer, counted from when the question has been said. */
+    private fun trainAsk(question: String): String {
+        awakeUntil = SystemClock.elapsedRealtime() + 30_000 + sayingTime(question)
+        trainUntil = awakeUntil
+        return question
+    }
+
+    private fun leaveTraining() { trainQueue = null; awakeUntil = 0L; log("خرجت من التدريب.") }
+
+    /** Nobody answered: the lesson closes, so what is said later in the room is not learned. */
+    private fun trainExpired() { if (trainQueue != null && SystemClock.elapsedRealtime() > trainUntil) leaveTraining() }
 
     private fun trainHeard(guesses: List<String>) {
         val first = guesses.first().trim()
@@ -4711,11 +4743,11 @@ class JarvisService : AccessibilityService() {
             n in setOf("التالي", "تخطي", "تخط", "بعده", "اللي بعده", "ما بعرف", "ما عارف", "skip", "next") -> { nextTrain(""); return }
             n in setOf("كرر", "عيد", "تاني", "repeat") -> { nextTrain("قلت: «$trainCurrent».", advance = false); return }
         }
-        val want = Commands.parseAll(trainCurrent)
-        if (guesses.any { Commands.parseAll(it) == want }) {
-            trainKnown++
-            nextTrain("فهمتها.")
-            return
+        when (Training.judge(guesses, trainCurrent)) {
+            Training.Verdict.KNOWN -> { trainKnown++; nextTrain("فهمتها."); return }
+            Training.Verdict.OTHER_COMMAND -> { nextTrain("«$first» عندي أمر تاني، فما حفظتها."); return }
+            Training.Verdict.UNCLEAR -> { nextTrain("ما فهمت الجملة دي. قولها قصيرة.", advance = false); return }
+            Training.Verdict.LEARN -> {}
         }
         if (!savePhrase(first, trainCurrent)) { nextTrain("هذه الجملة محفوظة لأمر آخر، تركتها."); return }
         trainLearned++
@@ -4728,8 +4760,7 @@ class JarvisService : AccessibilityService() {
             if (queue.isEmpty()) { finishTraining(before); return }
             trainCurrent = queue.removeFirst()
         }
-        awakeUntil = SystemClock.elapsedRealtime() + 30_000
-        respond("$before كيف تقول «$trainCurrent»؟".trim())
+        respond(trainAsk("$before كيف تقول «$trainCurrent»؟".trim()))
     }
 
     private fun finishTraining(before: String = "") {

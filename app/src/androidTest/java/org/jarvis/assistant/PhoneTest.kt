@@ -114,6 +114,15 @@ class PhoneTest {
         sh("input keyevent KEYCODE_WAKEUP")
     }
 
+    /** A lesson left open once swallowed every later command and learned it with a wrong meaning. */
+    @Test fun d2_aLessonNeverSwallowsACommand() {
+        say("دربني")
+        assertTrue("${say("كم الساعة")}", history().any { it.contains("الساعة") && !it.contains("كيف تقول") })
+        assertEquals("", prefs.getString("phrases", "").orEmpty())
+        say("دربني"); say("وقف كل حاجه")
+        assertFalse("${say("البطارية")}", history().any { it.contains("كيف تقول") })
+    }
+
     @Test fun e_commandsDoWhatTheySay() {
         open(MainActivity::class.java)
         say("افتح الإعدادات", 2500)

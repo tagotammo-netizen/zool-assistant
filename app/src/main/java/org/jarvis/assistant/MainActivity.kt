@@ -1203,7 +1203,7 @@ class MainActivity : AppCompatActivity() {
             val heard = entry.substringAfter("|")
             if (Commands.normalize(heard).trim() == Commands.normalize(intended).trim()) { right++; continue }
             val want = Commands.parseAll(intended)
-            if (heard.isNotBlank() && want.isNotEmpty() && Commands.parseAll(heard) != want && !phrases.contains("$heard=")) {
+            if (heard.isNotBlank() && want.isNotEmpty() && Training.judge(listOf(heard), intended) == Training.Verdict.LEARN && !phrases.contains("$heard=")) {
                 if (phrases.isNotEmpty()) phrases.append('\n')
                 phrases.append("$heard=$intended")
                 learned++

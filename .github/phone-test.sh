@@ -21,8 +21,8 @@ for p in parts[1:9]:
     note('error', lines[0][:60].replace(',', ' ').replace(':', ' '), '\n'.join(lines))
 for m in list(re.finditer(r'FATAL EXCEPTION.*?(?=\n[^\n]*\bI/|\Z)', log, re.S))[:1]:
     note('error', 'crash', m.group(0)[:3500])
-a = [l for l in log.splitlines() if 'ANR in org.jarvis' in l or 'Reason: ' in l][:6]
-if any('org.jarvis' in l for l in a): note('error', 'frozen', '\n'.join(a))
+a = [l for l in log.splitlines() if 'ANR in org.jarvis' in l][:6]
+if a: note('error', 'frozen', '\n'.join(a))
 PY
 grep -A12 -E 'FATAL EXCEPTION|ANR in org.jarvis' phone-out/logcat.txt | head -60
 grep -qE '^OK \(' phone-out/result.txt && ! grep -q 'ANR in org.jarvis' phone-out/logcat.txt
