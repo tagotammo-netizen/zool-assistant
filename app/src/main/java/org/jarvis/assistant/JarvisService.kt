@@ -199,7 +199,7 @@ class JarvisService : AccessibilityService() {
         Commands.setWake(prefs.getString("wake_word", "زول"))
         usePrayerPlace()
         initVoice()
-        Thread { OfflinePack.copyDetector(this, whisper.dir()) }.start()
+        Thread { OfflinePack.copyDetector(this, offlineEar.dir()); OfflinePack.removeOld(this) }.start()
         main.postDelayed(habitTick, 60_000)
         main.postDelayed(stopButtonTick, 3_000)
         main.postDelayed(planTick, 60_000)
@@ -325,7 +325,7 @@ class JarvisService : AccessibilityService() {
         ensureRecognizer()
         listening = true
         errors = 0
-        log("أستمع الآن (المحرك: ${if (cloudStt() && cloudSttReady()) "Groq Whisper" else engineLabel()}). قل: ${Commands.wakeWord} ثم الأمر.")
+        log("أستمع الآن (المحرك: ${if (cloudStt() && cloudSttReady()) "Gemini" else engineLabel()}). قل: ${Commands.wakeWord} ثم الأمر.")
         paintBubble(false)
         main.removeCallbacks(alertsTask)
         main.postDelayed(alertsTask, 20_000)
@@ -341,7 +341,7 @@ class JarvisService : AccessibilityService() {
         main.removeCallbacks(gateTimeout)
         main.removeCallbacks(relisten)
         main.removeCallbacks(readAdvance)
-        whisper.cancel()
+        offlineEar.cancel()
         cancelRecognition()
         ear?.stop()
         updateForeground(false)
@@ -409,7 +409,7 @@ class JarvisService : AccessibilityService() {
     private var enginesLogged = false
 
     private fun ensureRecognizer() {
-        if (recognizer != null || useWhisper()) return
+        if (recognizer != null || useOfflineEar()) return
         val wantOffline = offlineWanted()
         val r = if (Build.VERSION.SDK_INT >= 33 && wantOffline && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
             onDevice = true
@@ -441,11 +441,11 @@ class JarvisService : AccessibilityService() {
     } catch (_: Exception) { emptyList() }
 
     private var busyErrors = 0          // "too many requests" / "busy" in a row
-    private var busyWhisperUntil = 0L   // listening offline for a while because every engine refused
+    private var busyOfflineUntil = 0L   // listening offline for a while because every engine refused
 
     /**
      * The engine keeps refusing ("too many requests"): try the phone's offline engine, then another speech engine,
-     * then the offline Whisper engine for a quarter of an hour.
+     * then the offline ear for a quarter of an hour.
      */
     private fun switchRecognizer() {
         val services = recognitionServices()
@@ -468,9 +468,9 @@ class JarvisService : AccessibilityService() {
                 val name = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(next.packageName, 0)) } catch (_: Exception) { next.packageName }
                 log("محرك الاستماع رافض الطلبات. غيّرتو لمحرك تاني: $name.")
             }
-            whisper.missing().isEmpty() && !whisperFailed -> {
-                busyWhisperUntil = SystemClock.elapsedRealtime() + 15 * 60_000L
-                log("كل محركات الاستماع رافضة. بسمع بدون نت (Whisper) لمدة ربع ساعة.")
+            offlineEar.missing().isEmpty() && !offlineEarFailed -> {
+                busyOfflineUntil = SystemClock.elapsedRealtime() + 15 * 60_000L
+                log("كل محركات الاستماع رافضة. بسمع من جوه التلفون لمدة ربع ساعة.")
             }
             else -> log("محرك الاستماع رافض الطلبات. حأستنى شوية وأجرب تاني. لو استمر: أعد تشغيل التلفون.")
         }
@@ -513,19 +513,19 @@ class JarvisService : AccessibilityService() {
                     log("برجع أجرب استماع Google.")
                     if (listening) listenOnce()
                 }
-                if (busyWhisperUntil != 0L && now > busyWhisperUntil) {
-                    busyWhisperUntil = 0L
-                    whisper.cancel()
+                if (busyOfflineUntil != 0L && now > busyOfflineUntil) {
+                    busyOfflineUntil = 0L
+                    offlineEar.release()
                     log("رجعت أجرب الاستماع العادي.")
                     if (listening) resume(500)
                 }
-                if (netWhisper && online()) {
-                    netWhisper = false
+                if (netOffline && online()) {
+                    netOffline = false
                     warnedNoNet = false
-                    whisper.cancel()
+                    offlineEar.release()
                     log("رجع النت، رجعت للاستماع العادي.")
                     if (listening) resume(500)
-                } else if (!netWhisper && warnedNoNet && online()) warnedNoNet = false
+                } else if (!netOffline && warnedNoNet && online()) warnedNoNet = false
                 if (!listening && !ecoPaused && prefs.getBoolean("auto_listen", false) && !blocked && granted(Manifest.permission.RECORD_AUDIO)) {
                     log("أعدت تشغيل الاستماع.")
                     startListening(false)
@@ -551,7 +551,7 @@ class JarvisService : AccessibilityService() {
         if (!listening) return
         lastActivity = SystemClock.elapsedRealtime()
         if (tts?.isSpeaking == true || clipPlayer != null) { ear?.muted = true; resume(500); return }   // not my own voice
-        if (useWhisper()) { ear?.stop(); whisperListen(); return }
+        if (useOfflineEar()) { ear?.stop(); offlineListen(); return }
         if (cloudStt()) { cloudListen(); return }
         if (useGate()) { gateListen(); return }
         val wait = noStartBefore - SystemClock.elapsedRealtime()
@@ -814,19 +814,21 @@ class JarvisService : AccessibilityService() {
 
     // ------------------------------------------------------------------ listening through Gemini
 
-    private var cloudSttUntil = 0L               // Google refused: Gemini writes down what is said, for a while
-    @Volatile private var cloudBusy = false
-    private var cloudLastAt = 0L
+    private var cloudSttUntil = 0L               // Google's recogniser refused: Gemini listens for a while
+    private val geminiEar by lazy { GeminiEar() }
+    private val cloudLock = Any()
+    private var cloudBusy = false
+    private var cloudNext: ByteArray? = null     // said while the sentence before it was still being written down
+    @Volatile private var cloudQuietUntil = 0L   // the free limit was reached: wait a little
 
-    /** Gemini can hear: the smart server in settings is Gemini, with a key. */
-    private fun cloudSttReady() = groqKey().isNotBlank()
+    private fun cloudSttReady() = geminiKey().isNotBlank()
 
-    /** The Groq key for listening: its own field, or the smart-mode key when the smart server is Groq. */
-    private fun groqKey(): String = prefs.getString("stt_key", "").orEmpty().trim().ifEmpty {
-        if (prefs.getString("ai_url", "").orEmpty().contains("groq.com")) prefs.getString("ai_key", "").orEmpty().trim() else ""
+    /** The Gemini key: its own field, or the smart-mode key when the smart server is Gemini. */
+    private fun geminiKey(): String = prefs.getString("gemini_key", "").orEmpty().trim().ifEmpty {
+        if (prefs.getString("ai_url", "").orEmpty().contains("generativelanguage")) prefs.getString("ai_key", "").orEmpty().trim() else ""
     }
 
-    private fun cloudStt() = cloudSttReady() && (prefs.getBoolean("stt_cloud", false) || SystemClock.elapsedRealtime() < cloudSttUntil)
+    private fun cloudStt() = cloudSttReady() && SystemClock.elapsedRealtime() >= cloudOffUntil && (prefs.getBoolean("stt_cloud", false) || SystemClock.elapsedRealtime() < cloudSttUntil)
 
     /** The ear records each sentence on the phone; only the sentence (not the silence) goes to Gemini. */
     private fun cloudListen() {
@@ -835,7 +837,7 @@ class JarvisService : AccessibilityService() {
         e.captureMode = true
         if (!e.active && !e.start()) {
             cloudSttUntil = 0L
-            log("ما قدرت أفتح المايك للاستماع عن طريق Groq.")
+            log("ما قدرت أفتح المايك للاستماع عن طريق Gemini.")
             ear = null
             return
         }
@@ -843,31 +845,110 @@ class JarvisService : AccessibilityService() {
         lastActivity = SystemClock.elapsedRealtime()
     }
 
-    /** A recorded sentence (from the ear's thread). One request at a time, at most one every 1.5 s. */
+    /** A recorded sentence (from the ear's thread). One at a time; the newest one said meanwhile waits its turn. */
     private fun cloudHeard(pcm: ByteArray) {
-        val now = SystemClock.elapsedRealtime()
-        if (cloudBusy || now - cloudLastAt < 1_500 || !listening) return
-        if (!online()) {                          // no internet: the offline engine, when its files are on the phone
+        if (!listening) return
+        if (!online()) {                          // no internet: the offline ear, when its files are on the phone
             main.post { if (!netTrouble()) cloudLog("النت قاطع. نزّل «الاستماع بدون نت» عشان زول يسمعك من غير نت.") }
             return
         }
-        cloudBusy = true
-        cloudLastAt = now
+        if (SystemClock.elapsedRealtime() < cloudQuietUntil) return
+        synchronized(cloudLock) {
+            if (cloudBusy) { cloudNext = pcm; return }
+            cloudBusy = true
+        }
         Thread {
-            // whose voice: when the person taught Zol their voice, someone else's sentence is not a command
-            val other = voiceprint.on() && voiceprint.embed(pcm)?.let { v ->
-                voiceprint.enrolled()?.let { Speaker.cosine(v, it) < Speaker.SAME } } == true
-            val text = try { groqTranscribe(pcm) } finally { cloudBusy = false }
-            main.post {
-                lastActivity = SystemClock.elapsedRealtime()
-                if (text.isNullOrBlank() || !listening) return@post
-                if (other && !Commands.isEmergency(text)) { otherVoice(text); resume(200); return@post }
-                processResults(listOf(text.trim()))
+            var sound: ByteArray? = pcm
+            while (sound != null) {
+                try { cloudSentence(sound) } catch (e: Exception) { cloudLog("مشكلة في الاستماع: ${e.message}") }
+                sound = synchronized(cloudLock) { cloudNext.also { cloudNext = null; if (it == null) cloudBusy = false } }
             }
         }.start()
     }
 
-    // ------------------------------------------------------------------ the life log, plans from messages, the secretary
+    private fun cloudSentence(pcm: ByteArray) {
+        // whose voice: when the person taught Zol their voice, someone else's sentence is not a command
+        val other = voiceprint.on() && voiceprint.embed(pcm)?.let { v ->
+            voiceprint.enrolled()?.let { Speaker.cosine(v, it) < Speaker.SAME } } == true
+        val text = geminiHear(pcm)
+        main.post {
+            lastActivity = SystemClock.elapsedRealtime()
+            if (text.isNullOrBlank() || !listening) return@post
+            if (other && !Commands.isEmergency(text)) { otherVoice(text); resume(200); return@post }
+            processResults(listOf(text))
+        }
+    }
+
+    /** Names and words the person taught Zol (not the phone's contacts): the model is told to expect them. */
+    private fun taughtWords(): List<String> =
+        prefs.getString("aliases", "").orEmpty().lines().flatMap { it.split('=') } +
+            prefs.getString("pro_people", "").orEmpty().split('\n', ',', '،') + devices().keys + Commands.userDict.keys
+
+    private fun geminiHear(pcm: ByteArray): String? = try {
+        // Arabic (Egypt) is the only Arabic Google lists for this model, and the nearest to Sudanese
+        val langs = if (translating) emptyList() else if (listenLang() == "en") listOf("en-US") else listOf("ar-EG")
+        cleanHeard(geminiEar.transcribe(geminiKey(), pcm, langs, Vocabulary.of(Commands.wakeWord, taughtWords())))
+            .also { main.post { cloudFailures = 0 } }
+    } catch (e: GeminiEar.Refused) {
+        if (e.busy) {
+            cloudQuietUntil = SystemClock.elapsedRealtime() + 20_000
+            cloudLog("Gemini مزحوم أو وصلت الحد المجاني. بحاول تاني بعد شوية.")
+        } else main.post { cloudTrouble("Gemini رفض: ${e.reason.take(140)}" + if (e.keyWrong) " (راجع المفتاح)" else "") }
+        null
+    } catch (e: Exception) {
+        main.post { cloudTrouble("ما قدرت أوصل لـ Gemini: ${e.message}") }
+        null
+    }
+
+    /** Three failures in a row: back to the phone's own recogniser for ten minutes, then Gemini is tried again. */
+    private fun cloudTrouble(why: String) {
+        cloudFailures++
+        cloudLog(why)
+        if (cloudFailures < 3) return
+        cloudFailures = 0
+        cloudSttUntil = 0L
+        cloudOffUntil = SystemClock.elapsedRealtime() + 10 * 60_000L
+        log("Gemini ما شغال هسي، برجع لاستماع Google عشرة دقايق. $why")
+        if (listening) { ear?.captureMode = false; resume(1_000) }
+    }
+
+    private var cloudOffUntil = 0L
+
+    /**
+     * A sound file (a WhatsApp voice message) written out by Gemini. Off the main thread; null when it did not work.
+     */
+    private fun geminiFile(audio: ByteArray, mime: String): String? {
+        return try {
+            val con = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-transcribe-1:generateContent").openConnection() as HttpURLConnection
+            con.requestMethod = "POST"
+            con.doOutput = true
+            con.connectTimeout = 8_000
+            con.readTimeout = 30_000 + audio.size / 2_000
+            con.setRequestProperty("Content-Type", "application/json")
+            con.setRequestProperty("x-goog-api-key", geminiKey())
+            con.outputStream.use {
+                it.write(("{\"contents\":[{\"parts\":[{\"inlineData\":{\"mimeType\":\"$mime\",\"data\":\"" +
+                    java.util.Base64.getEncoder().encodeToString(audio) + "\"}}]}]}").toByteArray())
+            }
+            val code = con.responseCode
+            if (code !in 200..299) {
+                val why = try { con.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() } catch (_: Exception) { "" }
+                val msg = Regex("\"message\"\\s*:\\s*\"([^\"]{0,160})").find(why)?.groupValues?.get(1).orEmpty()
+                con.disconnect()
+                main.post { log("Gemini رد بـ $code: $msg") }
+                return null
+            }
+            val raw = con.inputStream.bufferedReader().use { it.readText() }
+            con.disconnect()
+            val parts = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: return null
+            cleanHeard((0 until parts.length()).joinToString(" ") { parts.getJSONObject(it).optString("text") })
+        } catch (e: Exception) {
+            main.post { log("ما قدرت أرسل الرسالة الصوتية لـ Gemini: ${e.message}") }
+            null
+        }
+    }
+
+    // ------------------------------------------------------------------ the life log
 
     private val lifeFile by lazy { java.io.File(filesDir, "lifelog.txt") }
     private var lifeCache: MutableList<LifeLog.Entry>? = null
@@ -875,7 +956,7 @@ class JarvisService : AccessibilityService() {
     private fun life(): MutableList<LifeLog.Entry> = lifeCache ?: (try { LifeLog.decode(lifeFile.readText()).toMutableList() }
         catch (_: Exception) { ArrayList() }).also { lifeCache = it }
 
-    /** A message came: kept, checked for a plan, and maybe answered (the secretary). */
+    /** A message came: kept on the phone, for "أحمد قال لي شنو؟". */
     fun noteLife(app: String, who: String, text: String, at: Long) {
         main.post {
             val list = life()
@@ -885,8 +966,6 @@ class JarvisService : AccessibilityService() {
             val kept = LifeLog.trim(list, System.currentTimeMillis())
             lifeCache = kept.toMutableList()
             Thread { try { lifeFile.writeText(kept.joinToString("\n") { LifeLog.encode(it) }) } catch (_: Exception) {} }.start()
-            if (prefs.getBoolean("plans_on", true) && aiReady() && LifeLog.looksLikePlan(text)) findPlan(e)
-            if (prefs.getBoolean("secretary_on", false) && aiReady()) secretary(e)
         }
     }
 
@@ -905,38 +984,7 @@ class JarvisService : AccessibilityService() {
         return t("لحظة، بفتش في الرسايل.", "Looking through your messages.")
     }
 
-    /** A message with a time in it: when it is a plan, offer a reminder an hour before. */
-    private fun findPlan(e: LifeLog.Entry) {
-        Thread {
-            val now = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm EEEE", java.util.Locale.US).format(java.util.Date())
-            val raw = cloudChat("Now it is $now. If this message sets a plan for the reader with a day and time (a visit, an appointment, " +
-                "an invitation), answer only JSON {\"plan\":true,\"when\":\"yyyy-MM-dd HH:mm\",\"what\":\"a few Arabic words\"}; " +
-                "otherwise only {\"plan\":false}.", "${e.who}: ${e.text}", 120) ?: return@Thread
-            val json = try { JSONObject(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) } catch (_: Exception) { return@Thread }
-            if (!json.optBoolean("plan")) return@Thread
-            val at = try { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).parse(json.optString("when"))?.time } catch (_: Exception) { null }
-                ?: return@Thread
-            if (at < System.currentTimeMillis() + 30 * 60_000L) return@Thread
-            val what = json.optString("what").ifBlank { "موعد" }
-            val remindAt = maxOf(at - 60 * 60_000L, System.currentTimeMillis() + 10 * 60_000L)
-            val day = android.text.format.DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), android.text.format.DateUtils.DAY_IN_MILLIS)
-            val clock = java.text.SimpleDateFormat("h:mm", java.util.Locale.US).format(java.util.Date(at))
-            main.post {
-                respond(ask(t("${e.who} قال: «${e.text.take(80)}». أذكّرك بـ«$what» قبل ساعة ($day الساعة $clock)؟ نعم أو لا.",
-                    "Remind you of $what an hour before?")) {
-                    addPlan(remindAt, "$what مع ${e.who} الساعة $clock")
-                    t("حاضر، بذكّرك.", "I will remind you.")
-                })
-            }
-        }.start()
-    }
-
-    private fun addPlan(at: Long, text: String) {
-        val list = prefs.getString("plans", "").orEmpty().lines().filter { it.isNotBlank() } + "$at|$text"
-        prefs.edit().putString("plans", list.joinToString("\n")).apply()
-    }
-
-    /** Every minute: a plan whose time came is said. */
+    /** Every minute: a plan kept by an earlier version whose time came is said. */
     private val planTick = object : Runnable {
         override fun run() {
             main.postDelayed(this, 60_000)
@@ -947,42 +995,6 @@ class JarvisService : AccessibilityService() {
             prefs.edit().putString("plans", later.joinToString("\n")).apply()
             due.forEach { announce(t("تذكير: ", "Reminder: ") + it.substringAfter('|'), false, urgent = true) }
         }
-    }
-
-    private val secretaryLog = ArrayList<String>()
-    private val secretaryLast = HashMap<String, Long>()
-
-    /** While the person rests: a short polite answer that they will reply later; nothing promised, nothing told. */
-    private fun secretary(e: LifeLog.Entry) {
-        val action = replyAction ?: return
-        val input = replyInput ?: return
-        if (replyFrom != e.who || SystemClock.elapsedRealtime() - replyAt > 30_000) return
-        val last = secretaryLast[e.who] ?: 0L
-        if (System.currentTimeMillis() - last < 30 * 60_000L) { secretaryLog.add("${e.who}: ${e.text.take(80)}"); return }
-        secretaryLast[e.who] = System.currentTimeMillis()
-        val persona = Personas.prompt(prefs.getString("persona", "friend").orEmpty())
-        Thread {
-            val reply = cloudChat("You answer a message for the phone's owner, who is resting. $persona Write one short, warm reply in " +
-                "Sudanese Arabic saying they will answer soon. Never promise anything, never agree to plans, never give any information " +
-                "(where they are, health, money, numbers). Output only the reply.", "${e.who}: ${e.text}", 80)
-                ?.substringAfterLast("</think>")?.trim()?.trim('"') ?: return@Thread
-            val body = "$reply\n— رد تلقائي من زول"
-            main.post {
-                try {
-                    val intent = Intent()
-                    RemoteInput.addResultsToIntent(arrayOf(input), intent, Bundle().apply { putCharSequence(input.resultKey, body) })
-                    action.actionIntent.send(this, 0, intent)
-                    secretaryLog.add("${e.who}: ${e.text.take(80)} ← رديت: $reply")
-                } catch (_: Exception) {}
-            }
-        }.start()
-    }
-
-    private fun secretaryReport(): String {
-        if (secretaryLog.isEmpty()) return t("ما في رسايل جات وإنت مرتاح.", "No messages came while you rested.")
-        val s = t("وإنت مرتاح: ", "While you rested: ") + secretaryLog.takeLast(8).joinToString(". ")
-        secretaryLog.clear()
-        return s
     }
 
     // ------------------------------------------------------------------ photos
@@ -1012,7 +1024,7 @@ class JarvisService : AccessibilityService() {
     } catch (_: Exception) { null }
 
     private fun sendLastPhoto(name: String): String {
-        if (!photosAllowed()) return t("محتاج إذن الصور: افتح ✨ الميزات ← صورك.", "Photo permission needed: Features → photos.")
+        if (!photosAllowed()) return t("محتاج إذن الصور: افتح ✨ الميزات ← الرسائل ← أرسل آخر صورة.", "Photo permission needed: Features → photos.")
         val pkg = whatsappPackage() ?: return t("واتساب غير مثبت.", "WhatsApp is not installed.")
         val contact = resolveContact(name) ?: return t("لم أجد \"$name\" في جهات الاتصال.", "I cannot find \"$name\".")
         val (_, uri) = recentPhotos(1).firstOrNull() ?: return t("ما لقيت صور في التلفون.", "No photos on the phone.")
@@ -1032,41 +1044,6 @@ class JarvisService : AccessibilityService() {
             }
         }.start()
         return t("لحظة، بشوف آخر صورة.", "Looking at the last photo.")
-    }
-
-    private val captionFile by lazy { java.io.File(filesDir, "photo_captions.txt") }
-
-    /** Photos found by what is in them; the newest 200 are looked at, each described once and remembered. */
-    private fun findPhotos(query: String): String {
-        if (!photosAllowed()) return t("محتاج إذن الصور: افتح ✨ الميزات ← صورك.", "Photo permission needed: Features → photos.")
-        if (!aiReady()) return t("البحث في الصور محتاج الذكاء السحابي.", "Photo search needs the smart server.")
-        val terms = Photos.terms(query)
-        if (terms.isEmpty()) return t("قول وريني صور شنو؟", "Photos of what?")
-        Thread {
-            val captions = try { Photos.decode(captionFile.readText()) } catch (_: Exception) { LinkedHashMap() }
-            val photos = recentPhotos(200)
-            val todo = photos.filter { it.first !in captions }.take(40)        // at most 40 new ones each time (the rest next time)
-            if (todo.isNotEmpty()) main.post { log("بشوف ${todo.size} صورة جديدة أول مرة، دي بتاخد شوية…") }
-            for (batch in todo.chunked(4)) {
-                val pics = batch.mapNotNull { p -> thumb(p.second)?.let { p.first to it } }
-                if (pics.isEmpty()) continue
-                val raw = visionChat(Photos.PROMPT, "Describe these ${pics.size} photos.", pics.map { it.second }, 400) ?: continue
-                Photos.parseCaptions(raw, pics.size).forEachIndexed { i, c -> if (c != null) captions[pics[i].first] = c }
-            }
-            try { captionFile.writeText(Photos.encode(captions)) } catch (_: Exception) {}
-            val found = photos.map { it to Photos.score(captions[it.first].orEmpty(), terms) }.filter { it.second > 0 }
-                .sortedByDescending { it.second }.map { it.first.second }.take(30)
-            main.post {
-                if (found.isEmpty()) respond(t("ما لقيت صور فيها «$query»" + (if (photos.size > captions.size) ". لسه في صور ما شفتها، قولها تاني." else "."),
-                    "No photos of $query."))
-                else {
-                    startActivity(Intent(this, PhotosActivity::class.java).putExtra("uris", ArrayList(found.map { it.toString() }))
-                        .putExtra("title", query).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    respond(t("لقيت ${found.size} صورة.", "Found ${found.size} photos."))
-                }
-            }
-        }.start()
-        return t("بفتش في صورك…", "Searching your photos…")
     }
 
     // ------------------------------------------------------------------ the TV on the Wi-Fi
@@ -1250,9 +1227,6 @@ class JarvisService : AccessibilityService() {
     }
 
     private var lastCloudLog = 0L
-    /** The full Whisper: slower than turbo, but clearly better with Arabic dialects. */
-    @Volatile private var sttWhisperModel = "whisper-large-v3"
-
     /** At most one line every 30 s about the cloud being busy, so the chat is not flooded. */
     private fun cloudLog(text: String) {
         val now = SystemClock.elapsedRealtime()
@@ -1261,107 +1235,25 @@ class JarvisService : AccessibilityService() {
         main.post { log(text) }
     }
 
-    /**
-     * Groq's Whisper (large-v3-turbo) writes down the sentence: free, fast, and good at Arabic. The sound goes as a
-     * WAV file (OpenAI-style /audio/transcriptions). Pieces Whisper itself marks as "probably no speech" and the
-     * sentences Whisper is known to invent from noise are dropped. Off the main thread.
-     */
-    private fun groqTranscribe(pcm: ByteArray): String? =
-        groqFile(MicGate.wav(pcm), "s.wav", "audio/wav", if (translating) null else if (lesson != null) "en" else listenLang(), forListening = true)
-
     private fun listenLang() = if (prefs.getString("lang", "ar-SA").orEmpty().startsWith("en")) "en" else "ar"
 
-    /**
-     * Any sound file to Groq's Whisper. [lang] null: Whisper says which language it heard; anything but Arabic or
-     * English is taken as Sudanese heard wrong and asked again in Arabic. [listening]: errors count against the
-     * listening engine (three in a row turn Groq listening off).
-     */
-    private fun groqFile(audio: ByteArray, fileName: String, mime: String, lang: String?, forListening: Boolean = false): String? {
-        val key = groqKey()
-        if (key.isEmpty()) return null
-        val boundary = "zol" + System.nanoTime()
-        return try {
-            val con = URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection() as HttpURLConnection
-            con.requestMethod = "POST"
-            con.doOutput = true
-            con.connectTimeout = 8000
-            con.readTimeout = 15000 + audio.size / 2000            // a long voice message takes longer
-            con.setRequestProperty("Authorization", "Bearer $key")
-            con.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            con.outputStream.use { out ->
-                fun field(name: String, value: String) =
-                    out.write("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray())
-                field("model", sttWhisperModel)
-                field("response_format", "verbose_json")
-                field("temperature", "0")
-                if (lang != null) field("language", lang)            // guessing, Whisper took Sudanese for Icelandic
-                // Sudanese words Zol hears every day: Whisper writes what it expects, so tell it what to expect
-                field("prompt", "${Commands.wakeWord}، كم الساعة؟ ${Commands.wakeWord} اتصل بأمي. ${Commands.wakeWord} افتح واتساب. " +
-                    "${Commands.wakeWord} رد عليهو قول ليهو جاي. ${Commands.wakeWord} شغل القرآن. داير، عايز، هسع، شنو، وين، كدا، ياخ.")
-                out.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$fileName\"\r\nContent-Type: $mime\r\n\r\n".toByteArray())
-                out.write(audio)
-                out.write("\r\n--$boundary--\r\n".toByteArray())
-            }
-            val code = con.responseCode
-            if (code !in 200..299) {
-                val why = try { con.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() } catch (_: Exception) { "" }
-                val msg = Regex("\"message\"\\s*:\\s*\"([^\"]{0,160})").find(why)?.groupValues?.get(1) ?: why.take(160)
-                con.disconnect()
-                if ((code == 404 || code == 400) && sttWhisperModel != "whisper-large-v3-turbo") {
-                    sttWhisperModel = "whisper-large-v3-turbo"        // the full model is not offered any more
-                    return groqFile(audio, fileName, mime, lang, forListening)
-                }
-                if (code == 429 || code >= 500) { cloudLog("Groq مزحوم (${if (code == 429) "وصل حدّو" else "$code"}). بحاول مع الجملة الجاية."); return null }
-                if (!forListening) { main.post { log("Groq رد بـ $code: $msg") }; return null }
-                main.post {
-                    cloudFailures++
-                    log("Groq رد بـ $code: $msg" + if (code == 401) " (المفتاح غلط)" else "")
-                    if (cloudFailures >= 3) {
-                        log("وقّفت الاستماع عن طريق Groq بعد 3 أخطاء، برجع لـ Google.")
-                        cloudSttUntil = 0L
-                        prefs.edit().putBoolean("stt_cloud", false).apply()
-                        cloudFailures = 0
-                        if (listening) { ear?.captureMode = false; resume(2_000) }
-                    }
-                }
-                return null
-            }
-            val raw = con.inputStream.bufferedReader().use { it.readText() }
-            con.disconnect()
-            if (forListening) main.post { cloudFailures = 0 }
-            val json = JSONObject(raw)
-            if (lang == null && json.optString("language").lowercase() !in setOf("arabic", "english", "ar", "en"))
-                return groqFile(audio, fileName, mime, "ar", forListening)
-            val segs = json.optJSONArray("segments")?.let { a ->
-                (0 until a.length()).map { a.getJSONObject(it).let { o -> o.optString("text") to o.optDouble("no_speech_prob", 0.0) } }
-            }
-            whisperText(json.optString("text"), segs)
-        } catch (e: java.net.SocketTimeoutException) {
-            cloudLog("Groq ما رد في الوقت. بحاول مع الجملة الجاية.")
-            null
-        } catch (e: Exception) {
-            cloudLog("ما قدرت أرسل الصوت لـ Groq: ${e.message}")
-            null
-        }
-    }
-
     /** The listening engine was changed in settings: start again with it. */
-    fun listeningChanged() { main.post { if (listening) { cancelRecognition(); ear?.captureMode = false; listenOnce() } } }
+    fun listeningChanged() { main.post { cloudOffUntil = 0L; cloudFailures = 0; if (listening) { cancelRecognition(); ear?.captureMode = false; listenOnce() } } }
 
     private fun cancelRecognition() {
         endGateSession()
         try { recognizer?.cancel() } catch (_: Exception) {}
     }
 
-    private val whisper by lazy { WhisperEngine(this) }
-    private var whisperFailed = false
+    private val offlineEar by lazy { OfflineEar(this) }
+    private var offlineEarFailed = false
 
-    /** The experimental offline Whisper engine is used only when chosen in settings and while it works. */
-    private fun useWhisper() = (prefs.getString("engine", "google") == "whisper" || netWhisper ||
-        SystemClock.elapsedRealtime() < busyWhisperUntil) && !whisperFailed
+    /** The offline ear: when chosen in settings, when the internet is gone, or when every engine refuses. */
+    private fun useOfflineEar() = (prefs.getString("engine", "google") == "offline" || netOffline ||
+        SystemClock.elapsedRealtime() < busyOfflineUntil) && !offlineEarFailed
 
     /** The internet dropped: listen with the offline engine (when its files are on the phone) until it comes back. */
-    private var netWhisper = false
+    private var netOffline = false
     private var warnedNoNet = false
 
     private fun online(): Boolean {
@@ -1373,8 +1265,8 @@ class JarvisService : AccessibilityService() {
     /** True when the trouble was handled (switched to offline listening). */
     private fun netTrouble(): Boolean {
         if (online() || offlineWanted()) return false
-        if (!netWhisper && prefs.getString("engine", "google") != "whisper" && whisper.missing().isEmpty() && !whisperFailed) {
-            netWhisper = true
+        if (!netOffline && prefs.getString("engine", "google") != "offline" && offlineEar.missing().isEmpty() && !offlineEarFailed) {
+            netOffline = true
             log("النت قاطع، بقيت أسمع بدون نت.")
             rebuildRecognizer()
             resume(500)
@@ -1382,53 +1274,53 @@ class JarvisService : AccessibilityService() {
         }
         if (!warnedNoNet) {
             warnedNoNet = true
-            log("النت قاطع والاستماع محتاج نت. نزّل حزمة العربي بدون نت من الإعدادات ← الاستماع.")
+            log("النت قاطع والاستماع محتاج نت. قول «زول نزل الاستماع بدون نت» لمن النت يرجع.")
         }
         return false
     }
 
     /** Download the offline listening files with a progress bar; when done, listening without internet is ready. */
-    fun downloadWhisper(model: String) {
-        val m = OfflinePack.MODELS.firstOrNull { it.id == model } ?: return
-        if (Downloads.get("offline-$model") != null) { log("التنزيل شغّال."); return }
-        log("بنزّل ${m.title}. التقدم ظاهر فوق. لو النت قطع، قول نفس الأمر تاني وبكمّل من وين وقف.")
-        OfflinePack.download(this, whisper.dir(), model) { error ->
+    fun downloadOfflineEar() {
+        if (Downloads.get("offline") != null) { log("التنزيل شغّال."); return }
+        if (offlineEar.missing().isEmpty()) { log("الاستماع بدون نت منزّل وجاهز."); return }
+        val memory = android.app.ActivityManager.MemoryInfo().also { getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(it) }
+        if (memory.totalMem < 3_500_000_000L) {
+            respond(t("الاستماع بدون نت محتاج تلفون الرام فيهو 4 قيقا أو أكتر. في تلفونك استعمل حزمة Google: الإعدادات ← الاستماع.",
+                "Offline listening needs a phone with 4 GB of memory; use Google's offline pack in settings instead."))
+            return
+        }
+        log("بنزّل الاستماع بدون نت (${OfflinePack.MB} ميقا، أحسن بالواي فاي). لو النت قطع، قول نفس الأمر تاني وبكمّل من وين وقف.")
+        OfflinePack.download(this, offlineEar.dir()) { error ->
             main.post {
                 if (error == null) {
-                    resetWhisper()
+                    resetOfflineEar()
                     log("الاستماع بدون نت جاهز. لو النت قطع، زول بيسمعك براهو من غير نت.")
                     say(t("الاستماع بدون نت جاهز.", "Offline listening is ready."))
-                } else log("ما كمل تنزيل الحزمة: $error")
+                } else log("ما كمل التنزيل: $error")
             }
         }
     }
 
-    fun whisperStatus(): String {
-        val absent = whisper.missing()
-        return if (absent.isEmpty()) "ملفات Whisper كاملة. جاهز." else "ملفات Whisper ناقصة: ${absent.joinToString("، ")}"
-    }
-
-    fun whisperFolder(): String = whisper.dir().absolutePath
-
-    /** Called after the person changes the engine or copies the model files: try Whisper again. */
-    fun resetWhisper() {
-        whisperFailed = false
-        whisper.release()
+    /** Called after the person changes the engine or the files arrive: try the offline ear again. */
+    fun resetOfflineEar() {
+        offlineEarFailed = false
+        offlineEar.release()
         if (listening) { main.removeCallbacks(resumeTask); resume(300) }
     }
 
-    private fun whisperListen() {
-        if (whisper.running) { resume(300); return }              // the previous round is still finishing
-        whisper.listen(listenLang(),
-            onText = { text ->
+    private fun offlineListen() {
+        if (offlineEar.running) { resume(300); return }              // the previous round is still finishing
+        offlineEar.listen(
+            onText = { said ->
+                val text = cleanHeard(said)
                 lastActivity = SystemClock.elapsedRealtime()
                 errors = 0
-                processResults(listOf(text))
+                if (text.isEmpty()) resume(100) else processResults(listOf(text))
             },
             onNothing = { lastActivity = SystemClock.elapsedRealtime(); resume(100) },
             onError = { message ->
-                whisperFailed = true
-                log("Whisper لا يعمل: $message. أعود إلى محرك Google.")
+                offlineEarFailed = true
+                log("الاستماع بدون نت ما اشتغل: $message. برجع لمحرك Google.")
                 resume(500)
             })
     }
@@ -1458,7 +1350,7 @@ class JarvisService : AccessibilityService() {
             if (!listening && !urgent) return@post
             if (mode() == "night" && !urgent) return@post
             arabic = Commands.isArabic(text)
-            whisper.cancel()
+            offlineEar.cancel()
             cancelRecognition()
             if (openWindow && listening) {
                 awakeUntil = SystemClock.elapsedRealtime() + 20_000
@@ -1664,7 +1556,7 @@ class JarvisService : AccessibilityService() {
             say(t("انتهت القراءة.", "That is all."))
             return
         }
-        whisper.cancel()
+        offlineEar.cancel()
         cancelRecognition()
         val chunk = readQueue[readPos++]
         arabic = Commands.isArabic(chunk)
@@ -1815,53 +1707,6 @@ class JarvisService : AccessibilityService() {
         if (smsCaregiver("زول: أحتاج إليك إن أمكن.")) t("أبلغت المرافق.", "Your caregiver has been told.")
         else t("لم أستطع إبلاغ المرافق. تأكد من رقمه وإذن الرسائل.", "I could not tell your caregiver. Check the number and SMS permission.")
 
-    // ---- local language model (optional)
-
-    private val localLlm by lazy { LocalLlm(this) }
-
-    private fun localAiReady() = prefs.getBoolean("llm_on", false) && localLlm.available()
-
-    /** Download the thinking model (about 1.5 GB) so Zol understands harder sentences without internet. */
-    private fun downloadBrain(): String {
-        if (localLlm.available()) { prefs.edit().putBoolean("llm_on", true).apply(); return t("عقل زول بدون نت موجود وشغّال.", "The offline brain is ready.") }
-        if (Downloads.get("brain") != null) return t("التنزيل شغّال.", "Downloading.")
-        OfflinePack.downloadBrain(localLlm.file()) { error ->
-            main.post {
-                if (error == null) {
-                    prefs.edit().putBoolean("llm_on", true).putString("llm_name", "qwen").apply()
-                    respond(t("عقل زول بدون نت جاهز. لو النت قطع، بفهم الأوامر الصعبة براي.", "The offline brain is ready."))
-                } else log("ما كمل تنزيل العقل: $error")
-            }
-        }
-        return t("بنزّل عقل زول بدون نت (حوالي 1.5 قيقا، أحسن بالواي فاي). التقدم ظاهر فوق.", "Downloading the offline brain (about 1.5 GB).")
-    }
-
-    private fun askLocal(text: String) {
-        log("أفكر...")
-        val system = aiPrompt()
-        Thread {
-            var command = ""
-            var reply = ""
-            try {
-                val content = localLlm.ask(system, text)
-                val answer = Agent.parseReply(content)
-                command = answer.command
-                reply = answer.reply
-                if (command.isEmpty() && reply.isNotEmpty() && !content.contains('{')) { command = reply; reply = "" }
-            } catch (e: Throwable) {
-                log("تعذّر تشغيل النموذج المحلي: ${e.message}")
-            }
-            main.post {
-                val commands = try { if (command.isNotBlank()) Commands.parseAll(command) else emptyList() } catch (e: Exception) { emptyList() }
-                when {
-                    commands.isNotEmpty() -> runAll(commands, 0)
-                    reply.isNotBlank() -> respond(reply)
-                    else -> { beep(3); respond(t("لم أفهم. قل: مساعدة.", "I did not understand. Say: help.")) }
-                }
-            }
-        }.start()
-    }
-
     // ---- battery saving: optionally stop listening on a low battery, or while the screen is off and unplugged
 
     private var ecoPaused = false
@@ -2002,72 +1847,6 @@ class JarvisService : AccessibilityService() {
         } catch (_: Exception) {}
     }
 
-    // ------------------------------------------------------------------ riddles and the Quran quiz
-
-    private class GameState(val kind: String) {
-        var question: Fun.Question? = null
-        var tries = 0
-        var right = 0
-        var asked = 0
-        val used = HashSet<String>()
-    }
-
-    private var game: GameState? = null
-    private val random = java.util.Random()
-    private val gameTimeout = Runnable { game?.let { endGame(t("وقفت اللعب عشان ما رديت.", "Game over, no answer.")) } }
-
-    private fun startGame(kind: String): String {
-        if (!granted(Manifest.permission.RECORD_AUDIO)) return t("لا يوجد إذن للميكروفون.", "Microphone permission missing.")
-        game = GameState(kind)
-        if (!listening) startListening(false)
-        val intro = if (kind == "quran") t("يلا مسابقة القرآن. جاوب من غير «زول»، وقول «ما عارف» عشان أوريك، و«خلاص» عشان نقيف.",
-            "Quran quiz. Answer without the wake word; say: I don't know, or: stop.")
-        else t("حجيتك ما بجيتك! جاوب من غير «زول»، وقول «ما عارف» عشان أوريك، و«خلاص» عشان نقيف.",
-            "Riddle time. Answer without the wake word; say: I don't know, or: stop.")
-        return intro + " " + nextQuestion()
-    }
-
-    /** The next question (not one already asked in this game). */
-    private fun nextQuestion(): String {
-        val g = game ?: return ""
-        var q: Fun.Question
-        var guard = 0
-        do {
-            q = if (g.kind == "quran") Fun.quranQuestion(random) else Fun.RIDDLES[random.nextInt(Fun.RIDDLES.size)]
-            guard++
-        } while (q.ask in g.used && guard < 40)
-        if (g.kind != "quran" && g.used.size >= Fun.RIDDLES.size) g.used.clear()
-        g.used.add(q.ask)
-        g.question = q
-        g.tries = 0
-        g.asked++
-        main.removeCallbacks(gameTimeout)
-        main.postDelayed(gameTimeout, 180_000)
-        return q.ask
-    }
-
-    private fun gameHeard(heard: String) {
-        val g = game ?: return
-        val q = g.question ?: return
-        main.removeCallbacks(gameTimeout)
-        main.postDelayed(gameTimeout, 180_000)
-        when {
-            Fun.stops(heard) -> endGame(null)
-            Fun.isRight(q, heard) -> { g.right++; respond(t("صاح! ${q.reveal}. ", "Right! ") + nextQuestion()) }
-            Fun.givesUp(heard) || Fun.skips(heard) -> respond(t("الإجابة: ${q.reveal}. ", "The answer: ${q.reveal}. ") + nextQuestion())
-            g.tries == 0 -> { g.tries++; respond(t("لا، جرّب تاني.", "No, try again.")) }
-            else -> respond(t("لا. الإجابة: ${q.reveal}. ", "No. The answer: ${q.reveal}. ") + nextQuestion())
-        }
-    }
-
-    private fun endGame(why: String?) {
-        val g = game ?: return
-        game = null
-        main.removeCallbacks(gameTimeout)
-        val answered = maxOf(g.asked - 1, g.right)                 // the question asked last was not answered
-        respond((why?.let { "$it " } ?: "") + Fun.score(g.right, answered))
-    }
-
     // ------------------------------------------------------------------ translation
 
     private var translating = false
@@ -2129,10 +1908,10 @@ class JarvisService : AccessibilityService() {
 
     /**
      * A voice message came from [from] (or the person asked for the last one: [from] is null): find the file, which
-     * WhatsApp may still be downloading, write it out with Whisper, and read it.
+     * WhatsApp may still be downloading, write it out with Gemini, and read it.
      */
     fun readVoiceNote(from: String?, postedAt: Long, tries: Int = 0): String {
-        if (groqKey().isEmpty()) return t("عشان أقرا الرسايل الصوتية محتاج مفتاح Groq (الإعدادات ← الاستماع).", "Reading voice messages needs a Groq key.")
+        if (geminiKey().isEmpty()) return t("عشان أقرا الرسايل الصوتية محتاج مفتاح Gemini (الإعدادات ← الاستماع).", "Reading voice messages needs a Gemini key.")
         if (!filesAllowed()) {
             if (from == null) openFilesAccess()
             return t("محتاج إذن الملفات عشان أقرا الرسايل الصوتية. فعّلو لزول وجرّب تاني.", "I need file access to read voice messages.")
@@ -2151,7 +1930,7 @@ class JarvisService : AccessibilityService() {
         lastVoiceNote = file.absolutePath
         Thread {
             val text = try {
-                groqFile(file.readBytes(), "voice.ogg", "audio/ogg", listenLang())
+                geminiFile(file.readBytes(), "audio/ogg")
             } catch (e: Exception) { null }
             main.post {
                 val who = from?.let { t("رسالة صوتية من $it", "Voice message from $it") } ?: t("الرسالة الصوتية", "The voice message")
@@ -2305,7 +2084,7 @@ class JarvisService : AccessibilityService() {
         override fun run() {
             main.postDelayed(this, 5 * 60_000L)
             if (!prefs.getBoolean("pro_on", true) || !prefs.getBoolean("habits_on", true)) return
-            if (tts?.isSpeaking == true || game != null || beads != null || translating || learning != null || sleepEnd != 0L) return
+            if (tts?.isSpeaking == true || beads != null || translating || learning != null || sleepEnd != 0L) return
             if (pending != null && SystemClock.elapsedRealtime() < pendingUntil) return
             val now = localMinute()
             val offered = counts("habits_offered")
@@ -2545,10 +2324,8 @@ class JarvisService : AccessibilityService() {
 
     /** What is running now that the person might want to stop (for the stop button and its label). */
     fun running(): List<String> = buildList {
-        if (game != null) add("اللعب")
         if (translating) add("الترجمة")
         if (beads != null) add("المسبحة")
-        if (lesson != null) add("درس الإنجليزي")
         if (learning != null) add("التعليم")
         if (findPlayer != null) add("الصفارة")
         if (sleepEnd != 0L) add("مؤقت النوم")
@@ -2572,10 +2349,8 @@ class JarvisService : AccessibilityService() {
         val was = running()
         // each one on its own: one that fails must not keep the others (or the button) going
         fun safely(step: () -> Unit) = try { step() } catch (_: Exception) {}
-        safely { game = null; main.removeCallbacks(gameTimeout) }
         safely { translating = false }
         safely { if (beads != null) { beads = null; main.removeCallbacks(beadsTimeout); hideBeads() } }
-        safely { lesson = null; main.removeCallbacks(lessonTimeout) }
         safely { learning = null; main.removeCallbacks(learnTimeout) }
         safely { stopFindPhone() }
         safely { cancelSleep(false) }
@@ -2685,82 +2460,6 @@ class JarvisService : AccessibilityService() {
         if (eyesStartedSwitches) { eyesStartedSwitches = false; if (prefs.getString("switch_mode", "off") == "off") { switches?.stop(); switches = null } }
         stopHead()
         return t("وقفت التحكم بالعيون.", "Eye control off.")
-    }
-
-    // ------------------------------------------------------------------ the English teacher
-
-    private class LessonState(var lesson: Int, var phrase: Int) { var tries = 0; var good = 0 }
-    private var lesson: LessonState? = null
-    private val lessonTimeout = Runnable { if (lesson != null) { lesson = null; respond(t("وقفت الدرس عشان ما رديت. نكمّل بعدين.", "Lesson paused.")) } }
-
-    private fun startEnglish(): String {
-        if (groqKey().isEmpty() || !cloudStt()) return t("الدرس محتاج زول يسمع إنجليزي عن طريق Groq: شغّل «اسمع عن طريق Groq Whisper» من الإعدادات.",
-            "The lesson needs Groq listening.")
-        val l = prefs.getInt("eng_lesson", 0).coerceIn(0, Teacher.LESSONS.size - 1)
-        lesson = LessonState(l, prefs.getInt("eng_phrase", 0).coerceIn(0, Teacher.LESSONS[l].phrases.size - 1))
-        if (!listening) startListening(false)
-        say(t("يلا نتعلم إنجليزي. درس ${Teacher.LESSONS[l].title}. بقول ليك الجملة، وإنت قولها بعدي. قول stop عشان نقيف، و next عشان الجاية.",
-            "English lesson. Repeat after me; say stop or next."))
-        main.postDelayed({ sayPhrase() }, 7_000)
-        return ""
-    }
-
-    private fun sayPhrase() {
-        val s = lesson ?: return
-        val p = Teacher.LESSONS[s.lesson].phrases[s.phrase]
-        main.removeCallbacks(lessonTimeout)
-        main.postDelayed(lessonTimeout, 120_000)
-        say(p.arabic)
-        say(p.english, add = true)
-    }
-
-    private fun englishHeard(heard: String) {
-        val s = lesson ?: return
-        val p = Teacher.LESSONS[s.lesson].phrases[s.phrase]
-        log("سمعت: $heard")
-        if (Fun.stops(heard) || Teacher.control(heard) == "stop") {
-            lesson = null
-            main.removeCallbacks(lessonTimeout)
-            respond(t("كويس، وقفنا. نكمّل من نفس المكان المرة الجاية.", "Stopped; we carry on next time."))
-            return
-        }
-        when (Teacher.control(heard)) {
-            "again" -> { sayPhrase(); return }
-            "next" -> { nextPhrase(false); return }
-        }
-        val g = Teacher.grade(p.english, heard)
-        when {
-            g.score >= 0.85 -> { s.good++; respond(t("ممتاز! ", "Excellent! ")); main.postDelayed({ nextPhrase(true) }, 1_500) }
-            g.score >= 0.5 && s.tries == 0 -> {
-                s.tries++
-                say(t("قريبة! الكلمة الناقصة: ", "Close! Missing: "))
-                say(g.missing.joinToString(" "), add = true)
-                say(t("قولها تاني:", "Again:"), add = true)
-                say(p.english, add = true)
-            }
-            s.tries == 0 -> { s.tries++; say(t("جرّب تاني، اسمعها:", "Try again, listen:")); say(p.english, add = true) }
-            else -> { respond(t("ما مشكلة، نمشي للجاية.", "No problem, the next one.")); main.postDelayed({ nextPhrase(false) }, 1_500) }
-        }
-    }
-
-    private fun nextPhrase(wasGood: Boolean) {
-        val s = lesson ?: return
-        s.tries = 0
-        s.phrase++
-        if (s.phrase >= Teacher.LESSONS[s.lesson].phrases.size) {
-            val done = Teacher.LESSONS[s.lesson].title
-            val good = s.good
-            s.lesson = (s.lesson + 1) % Teacher.LESSONS.size
-            s.phrase = 0
-            s.good = 0
-            prefs.edit().putInt("eng_lesson", s.lesson).putInt("eng_phrase", 0).apply()
-            lesson = null
-            respond(t("خلصنا درس $done! قلت $good جملة صاح. الدرس الجاي: ${Teacher.LESSONS[s.lesson].title}. قول «زول علمني انجليزي» لمن تكون جاهز.",
-                "Lesson done! Next: ${Teacher.LESSONS[s.lesson].title}."))
-            return
-        }
-        prefs.edit().putInt("eng_lesson", s.lesson).putInt("eng_phrase", s.phrase).apply()
-        sayPhrase()
     }
 
     // ------------------------------------------------------------------ dialect packs
@@ -4010,7 +3709,7 @@ class JarvisService : AccessibilityService() {
                     rebuildRecognizer()
                     if (busyErrors == 2 && cloudSttReady() && !cloudStt()) {
                         cloudSttUntil = SystemClock.elapsedRealtime() + 30 * 60_000L
-                        log("Google رافض الطلبات، بقيت أسمع عن طريق Groq Whisper لمدة نص ساعة.")
+                        log("Google رافض الطلبات، بقيت أسمع عن طريق Gemini لمدة نص ساعة.")
                         resume(300)
                         return
                     }
@@ -4069,12 +3768,11 @@ class JarvisService : AccessibilityService() {
             val heard = list.firstOrNull().orEmpty()
             val now = SystemClock.elapsedRealtime()
             // Zol's own voice coming back from the speaker is not a command
-            // (in an English lesson the person repeats Zol's sentence on purpose)
-            if (heard.isNotBlank() && lesson == null && ownVoice.isEcho(heard, now) && list.none { Commands.isEmergency(it) }) { resume(200); return }
+            if (heard.isNotBlank() && ownVoice.isEcho(heard, now) && list.none { Commands.isEmergency(it) }) { resume(200); return }
             // a song or video playing on the phone says "زول" too: then the sentence must start with it
-            val inMode = wellbeing != null || findPlayer != null || game != null || translating || beads != null ||
+            val inMode = wellbeing != null || findPlayer != null || translating || beads != null ||
                 trainQueue != null || dictating || (pending != null && now < pendingUntil) || now < awakeUntil || captionListeners.isNotEmpty() ||
-                lesson != null || agentActive()
+                agentActive()
             if (!inMode && heard.isNotBlank() && othersPlaying() && list.none { Commands.isEmergency(it) } &&
                 list.none { Commands.wakeAtStart(it) }) { resume(200); return }
             if (wellbeing != null && heard.isNotBlank()) {               // the answer to "are you alright?"
@@ -4090,11 +3788,9 @@ class JarvisService : AccessibilityService() {
                     if (Fun.foundPhone(heard)) { log("سمعت: $heard"); stopFindPhone(); respond(t("الحمد لله.", "Good.")) }
                     return
                 }
-                if (game != null) { log("سمعت: $heard"); gameHeard(Commands.stripWake(heard) ?: heard); return }
                 if (translating) { translateHeard(Commands.stripWake(heard) ?: heard); return }
                 if (beads != null) { tasbeehHeard(Commands.stripWake(heard) ?: heard); return }
                 if (captionListeners.isNotEmpty()) { caption(heard); resume(200); return }
-                if (lesson != null) { englishHeard(heard); return }
             }
             if (trainQueue != null && heard.isNotBlank() && list.none { Commands.isEmergency(it) }) {
                 log("سمعت: $heard")
@@ -4186,7 +3882,6 @@ class JarvisService : AccessibilityService() {
                 findScene(text, exact = true) != null -> { beep(2); respond(runScene(text)) }
                 commands.isNotEmpty() -> runAll(commands, 0)
                 findScene(text) != null -> { beep(2); respond(runScene(text)) }
-                aiReady() && !online() && localAiReady() -> askLocal(text)      // no internet: the brain on the phone
                 aiReady() -> askAi(text)
                 else -> fallback(text)
             }
@@ -5095,7 +4790,7 @@ class JarvisService : AccessibilityService() {
 
     private fun aiPrompt(): String = buildString {
         append(AI_PROMPT)
-        append("\nPersonality: ").append(Personas.prompt(prefs.getString("persona", "friend").orEmpty()))
+        append("\nPersonality: ").append("talk like a warm Sudanese friend, briefly, in everyday Sudanese words.")
         val facts = prefs.getString("memory", "").orEmpty().lines().filter { it.isNotBlank() }.take(15)
         if (facts.isNotEmpty()) append("\nThings the user told you to remember: ").append(facts.joinToString("; "))
         val names = devices().keys
@@ -5191,7 +4886,6 @@ class JarvisService : AccessibilityService() {
                 beep(1)
                 respond(ask(t("تقصد: «${guess.first}»؟ نعم أو لا.", "Do you mean: ${guess.first}? Yes or no.")) { execute(guess.second) })
             }
-            localAiReady() -> askLocal(text)
             else -> { beep(3); respond(t("لم أفهم. قل: مساعدة.", "I did not understand. Say: help.")) }
         }
     }
@@ -5393,7 +5087,6 @@ class JarvisService : AccessibilityService() {
             is Cmd.Seek -> seek(c.forward)
             is Cmd.SeeScreen -> seeScreen(c.question)
             is Cmd.FindPhone -> if (c.on) findPhone() else { stopFindPhone(); t("الحمد لله.", "Good.") }
-            is Cmd.Game -> startGame(c.kind)
             is Cmd.Translate -> translateOnce(c.text)
             is Cmd.TranslateMode -> translateMode(c.on)
             Cmd.VoiceNote -> readVoiceNote(null, 0L)
@@ -5405,7 +5098,7 @@ class JarvisService : AccessibilityService() {
             is Cmd.Dim -> dimScreen(c.on)
             is Cmd.Rotate -> autoRotate(c.on)
             is Cmd.KeepScreen -> keepScreenOn(c.on)
-            is Cmd.OfflinePack -> { downloadWhisper(c.model); "" }
+            Cmd.OfflinePack -> { downloadOfflineEar(); "" }
             is Cmd.Learn -> startLearning(c.name)
             is Cmd.LearnDone -> finishLearning(c.name)
             is Cmd.RunMacro -> runMacro(c.name)
@@ -5417,28 +5110,14 @@ class JarvisService : AccessibilityService() {
             is Cmd.ShareDialect -> shareDialect(c.community)
             Cmd.CommunityDialects -> { communityDialects(null); t("بشوف لهجات المجتمع…", "Checking…") }
             is Cmd.InstallDialect -> { communityDialects(c.name); "" }
-            Cmd.English -> startEnglish()
             is Cmd.Pc -> pcCommand(c)
             is Cmd.Eyes -> if (c.on) startEyes() else stopEyes()
             Cmd.StopAll -> stopEverything()
             is Cmd.VoicePrint -> voiceprintCommand(c.what)
             is Cmd.Correct -> correctLast(c.text)
-            Cmd.OfflineBrain -> downloadBrain()
             is Cmd.AskMemory -> askMemory(c.question)
-            is Cmd.Secretary -> { prefs.edit().putBoolean("secretary_on", c.on).apply()
-                if (c.on) t("حاضر، برد على الرسايل بدلك بكلام قصير ومهذب، وبقول ليهم إنك حترد بعدين. قول «زول شنو الحصل» عشان أحكي ليك.",
-                    "I will answer messages for you.") else t("وقفت الرد بدلك.", "Stopped answering for you.") }
-            Cmd.SecretaryReport -> secretaryReport()
-            is Cmd.Persona -> if (c.id.isEmpty()) t("أقدر أتكلم: ", "I can talk as: ") + Personas.ALL.joinToString("، ") { it.name } +
-                t(". قول مثلاً: زول اتكلم زي الصاحب.", ". Say: talk like a friend.") else {
-                val p = Personas.get(c.id)
-                prefs.edit().putString("persona", p.id).putFloat("tts_rate", p.rate).putFloat("tts_pitch", p.pitch).apply()
-                tts?.setSpeechRate(p.rate); tts?.setPitch(p.pitch)
-                t("حاضر، بقيت ${p.name}.", "OK: ${p.name}.")
-            }
             Cmd.NextVoice -> nextVoice()
             is Cmd.SendPhoto -> sendLastPhoto(c.name)
-            is Cmd.FindPhotos -> findPhotos(c.query)
             is Cmd.Tv -> tvCommand(c.action)
             Cmd.VoiceBank -> {
                 startActivity(Intent(this, VoiceBankActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

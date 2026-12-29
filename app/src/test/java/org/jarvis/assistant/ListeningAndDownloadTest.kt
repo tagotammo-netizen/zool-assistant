@@ -53,20 +53,6 @@ class ListeningAndDownloadTest {
         assertEquals(0.0 to 0.0, SpeechGate.stats(emptyList()))
     }
 
-    @Test fun whisperNoiseIsDropped() {
-        assertEquals("زول كم الساعة", whisperText("", listOf("زول كم" to 0.1, " الساعة" to 0.2)))
-        assertEquals("زول كم", whisperText("", listOf("زول كم" to 0.1, "ههه" to 0.9)))
-        assertEquals("", whisperText("ترجمة نانسي قنقر", null))
-        assertEquals("", whisperText("شكرا للمشاهدة", null))
-        assertEquals("افتح واتساب", whisperText("«افتح واتساب»", null))
-    }
-
-    @Test fun otherLanguageIsDropped() {
-        assertEquals("", whisperText("Þú lofta hálf á whatsapp.", null))
-        assertEquals("زول ما það allir".let { "" }, whisperText("زول ما það allir", null))
-        assertEquals("زول افتح whatsapp", whisperText("زول افتح whatsapp", null))
-    }
-
     @Test fun retiredModelIsReplaced() {
         assertEquals("openai/gpt-oss-120b", bestChatModel(listOf("whisper-large-v3-turbo", "llama-3.1-8b-instant",
             "meta-llama/llama-guard-4-12b", "openai/gpt-oss-120b", "playai-tts")))

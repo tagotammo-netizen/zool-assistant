@@ -10,15 +10,13 @@ import org.junit.Test
 class BigFeaturesTest {
 
     @Test fun commands() {
-        assertEquals(Cmd.OfflinePack("base"), Commands.parse("زول نزل حزمة بدون نت"))
-        assertEquals(Cmd.OfflinePack("small"), Commands.parse("زول نزل الحزمة الكبيرة"))
+        assertEquals(Cmd.OfflinePack, Commands.parse("زول نزل حزمة بدون نت"))
+        assertEquals(Cmd.OfflinePack, Commands.parse("زول نزل الحزمة الكبيرة"))
         assertEquals(Cmd.Captions, Commands.parse("زول اكتب الكلام"))
         assertEquals(Cmd.Learn(""), Commands.parse("زول اتعلم"))
         assertEquals(Cmd.Learn("اطلب الغدا"), Commands.parse("زول اتعلم اطلب الغدا"))
         assertEquals(Cmd.LearnDone("اطلب الغدا"), Commands.parse("زول سميها اطلب الغدا"))
         assertEquals(Cmd.LearnDone(""), Commands.parse("زول خلصت"))
-        assertEquals(Cmd.English, Commands.parse("زول علمني انجليزي"))
-        assertEquals(Cmd.English, Commands.parse("زول اتعلم انجليزي"))
         assertEquals(Cmd.ShareDialect(false), Commands.parse("زول شارك لهجتي"))
         assertEquals(Cmd.ShareDialect(true), Commands.parse("زول رسل لهجتي للمجتمع"))
         assertEquals(Cmd.InstallDialect("دارفور"), Commands.parse("زول نزل لهجة دارفور"))
@@ -87,18 +85,6 @@ class BigFeaturesTest {
         for ((_, command) in pack.phrases) assertNotNull("«$command» is not a command", Commands.parse(command))
     }
 
-    @Test fun teacher() {
-        assertEquals(1.0, Teacher.grade("How are you?", "how are you").score, 0.0)
-        val g = Teacher.grade("I am fine, thank you", "I am fine thanks")
-        assertTrue(g.score >= 0.75)
-        assertEquals(listOf("you"), g.missing)
-        assertEquals("stop", Teacher.control("Stop."))
-        assertEquals("stop", Teacher.control("khalas"))
-        assertEquals("next", Teacher.control("next"))
-        assertNull(Teacher.control("hello"))
-        assertTrue(Teacher.LESSONS.all { it.phrases.size == 6 })
-    }
-
     @Test fun keyboardAndMouse() {
         assertEquals(0 to 0x04, Hid.keyFor('a'))
         assertEquals(Hid.SHIFT to 0x04, Hid.keyFor('A'))
@@ -139,7 +125,6 @@ class BigFeaturesTest {
     }
 
     @Test fun offlinePack() {
-        assertEquals(listOf("base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt"), OfflinePack.files("base"))
-        assertTrue(OfflinePack.url("small", "small-tokens.txt").endsWith("/sherpa-onnx-whisper-small/resolve/main/small-tokens.txt"))
+        assertTrue(OfflinePack.url("tokens.txt").endsWith("-300M-ctc-int8-2025-11-12/resolve/main/tokens.txt"))
     }
 }

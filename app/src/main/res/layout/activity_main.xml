@@ -733,36 +733,30 @@
 
                     <TextView
                         style="@style/JLabel"
-                        android:text="Whisper (تجريبي)" />
-
-                    <TextView
-                        style="@style/JNote"
-                        android:text="محرك استماع كامل داخل التطبيق يعمل دون إنترنت. يحتاج ملفات النموذج." />
+                        android:text="استماع أدق للهجة" />
 
                     <com.google.android.material.materialswitch.MaterialSwitch
                         android:id="@+id/switchCloudStt"
                         style="@style/JSwitch"
-                        android:text="اسمع عن طريق Groq Whisper (مجاني، أدق للهجة، محتاج نت ومفتاح Groq)" />
+                        android:text="اسمع عن طريق Gemini (مجاني، محتاج نت ومفتاح)" />
 
                     <TextView
                         style="@style/JNote"
-                        android:text="زول بيسمع بالمايك جوه التلفون، ويرسل الجملة بس (ما السكوت) لـ Groq Whisper يكتبها. المفتاح مجاني من console.groq.com/keys. لو Google رفض الطلبات، زول بيتحول لـ Groq براهو لمدة نص ساعة." />
+                        android:text="زول بيقطع الجملة جوه التلفون ويرسلها لـ Google تكتبها، ومعاها قايمة كلمات سودانية والأسماء العلّمتها ليهو. أي جملة تتقال جنب التلفون بترسل، وفي الخطة المجانية Google ممكن تستعملها في تحسين منتجاتها. المفتاح: aistudio.google.com/apikey" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnOfflineEar"
+                        style="@style/JTonal"
+                        android:text="نزّل الاستماع بدون نت (365 ميقا، رام 4 قيقا)" />
+
+                    <TextView
+                        style="@style/JNote"
+                        android:text="لمن النت يقطع، زول بيتحول ليهو براهو. ما بيرسل أي صوت برّه التلفون، بس دقتو في السوداني أقل من الاستماع بالنت." />
 
                     <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/switchWhisper"
+                        android:id="@+id/switchOfflineEar"
                         style="@style/JSwitch"
-                        android:text="استخدام Whisper بدل محرك Google" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnWhisperFolder"
-                        style="@style/JTonal"
-                        android:layout_marginTop="0dp"
-                        android:text="اختيار مجلد ملفات Whisper ونسخها" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnWhisperCheck"
-                        style="@style/JTonal"
-                        android:text="فحص ملفات Whisper" />
+                        android:text="اسمع بدون نت دايماً (خصوصية كاملة)" />
                 </LinearLayout>
 
                 <View style="@style/JDivider" />
@@ -829,7 +823,7 @@
 
                     <TextView
                         style="@style/JNote"
-                        android:text="لمن تجيك رسالة صوتية، زول بيكتب الكلام الفيها (Groq Whisper) ويقراهو ليك. محتاج مفتاح Groq وإذن الملفات عشان يلقى ملف الرسالة. وفي أي وقت قول: زول اقرا الرسالة الصوتية." />
+                        android:text="لمن تجيك رسالة صوتية، زول بيكتب الكلام الفيها عن طريق Gemini ويقراهو ليك. محتاج مفتاح Gemini وإذن الملفات عشان يلقى ملف الرسالة. وفي أي وقت قول: زول اقرا الرسالة الصوتية." />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnNotifAccess"
@@ -971,21 +965,6 @@
                         android:id="@+id/switchAgent"
                         style="@style/JSwitch"
                         android:text="وضع الوكيل: مهمة بعدة خطوات (قل: نفّذ ...)" />
-
-                    <TextView
-                        style="@style/JLabel"
-                        android:text="نموذج على الهاتف (بلا إنترنت)" />
-
-                    <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/switchLlm"
-                        style="@style/JSwitch"
-                        android:text="استخدم النموذج المحلي للجمل غير المفهومة" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnLlmPick"
-                        style="@style/JTonal"
-                        android:layout_marginTop="0dp"
-                        android:text="اختر ملف النموذج (.task)" />
                 </LinearLayout>
 
                 <View style="@style/JDivider" />

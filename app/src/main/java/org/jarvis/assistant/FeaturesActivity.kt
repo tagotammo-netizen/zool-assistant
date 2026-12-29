@@ -116,6 +116,14 @@ class FeaturesActivity : AppCompatActivity() {
     }
 
     private fun press(tile: Features.Tile) {
+        if (tile.sub.isNotEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle(tile.title)
+                .setItems(tile.sub.map { "${it.emoji}  ${it.title}" }.toTypedArray()) { _, i -> press(tile.sub[i]) }
+                .setNegativeButton("رجوع", null)
+                .show()
+            return
+        }
         when (tile.special) {
             "wizard", "keepalive", "report", "update", "voice" -> {
                 startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, tile.special)
@@ -138,7 +146,7 @@ class FeaturesActivity : AppCompatActivity() {
             "photos" -> {
                 val perm = if (android.os.Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
                 if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) ActivityCompat.requestPermissions(this, arrayOf(perm), 4)
-                else Toast.makeText(this, "قول: زول وريني صور العيد، أو: زول ارسل آخر صورة لأمي", Toast.LENGTH_LONG).show()
+                else Toast.makeText(this, "قول: زول ارسل آخر صورة لأمي", Toast.LENGTH_LONG).show()
             }
             "pc" -> {
                 val need = if (android.os.Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
@@ -167,12 +175,8 @@ class FeaturesActivity : AppCompatActivity() {
                 }
             }
             "offline" -> {
-                val models = OfflinePack.MODELS
-                AlertDialog.Builder(this)
-                    .setTitle("الاستماع بدون نت")
-                    .setItems(models.map { it.title }.toTypedArray()) { _, i -> service.downloadWhisper(models[i].id) }
-                    .setNegativeButton("إلغاء", null)
-                    .show()
+                service.downloadOfflineEar()
+                Toast.makeText(this, "التقدم ظاهر في الإشعارات", Toast.LENGTH_LONG).show()
             }
             "mictest" -> {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)

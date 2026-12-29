@@ -141,6 +141,8 @@ class CareAndAccessTest {
         }
         assertEquals(Cmd.Qibla, Commands.parse(Features.ALL.first { it.title == "القبلة" }.command))
         assertTrue(Features.ALL.map { it.title }.toSet().size == Features.ALL.size)
+        assertTrue(Features.ALL.all { it.sub.isNotEmpty() == (it.special == "menu") && it.sub.all { s -> s.sub.isEmpty() } })
+        assertTrue(Features.GROUPS.sumOf { it.tiles.size } <= 24)
     }
 
     @Test fun newCommands() {

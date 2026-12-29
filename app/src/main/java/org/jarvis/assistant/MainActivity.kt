@@ -87,7 +87,7 @@ class MainActivity : AppCompatActivity() {
         Triple(R.id.switchReadNotifs, "read_notifs", false), Triple(R.id.switchAiScreen, "ai_screen", false),
         Triple(R.id.switchAgent, "agent_on", false), Triple(R.id.switchEcoLow, "eco_low", false),
         Triple(R.id.switchEcoScreen, "eco_screen", false), Triple(R.id.switchSecret, "secret_on", false),
-        Triple(R.id.switchHomeAlerts, "home_alerts", false), Triple(R.id.switchLlm, "llm_on", false),
+        Triple(R.id.switchHomeAlerts, "home_alerts", false),
         Triple(R.id.switchBubble, "bubble", true),
         Triple(R.id.switchPro, "pro_on", false), Triple(R.id.switchProCare, "pro_care", false),
         Triple(R.id.switchProMorning, "pro_morning", true), Triple(R.id.switchProBattery, "pro_battery", true),
@@ -407,32 +407,33 @@ class MainActivity : AppCompatActivity() {
         view.setCompoundDrawablesRelativeWithIntrinsicBounds(start, null, end, null)
     }
 
-    private fun groqKeyMissing() = prefs.getString("stt_key", "").orEmpty().isBlank() &&
-        !(prefs.getString("ai_url", "").orEmpty().contains("groq.com") && prefs.getString("ai_key", "").orEmpty().isNotBlank())
+    private fun geminiKeyMissing() = prefs.getString("gemini_key", "").orEmpty().isBlank() &&
+        !(prefs.getString("ai_url", "").orEmpty().contains("generativelanguage") && prefs.getString("ai_key", "").orEmpty().isNotBlank())
 
-    /** Listening through Groq needs a (free) Groq key: ask for it, and switch back off without one. */
-    private fun askGroqKey(switchId: Int) {
+    /** Listening through Gemini needs a (free) key: ask for it, and switch back off without one. */
+    private fun askGeminiKey(switchId: Int) {
         val field = EditText(this).apply {
-            hint = "gsk_..."
+            hint = "AIza..."
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine()
         }
         fun off() { loading = true; findViewById<MaterialSwitch>(switchId).isChecked = false; loading = false
             prefs.edit().putBoolean("stt_cloud", false).apply() }
         AlertDialog.Builder(this)
-            .setTitle("مفتاح Groq")
-            .setMessage("اعمل مفتاح مجاني من console.groq.com/keys وألصقو هنا. المفتاح بيفضل في التلفون بس.")
+            .setTitle("مفتاح Gemini")
+            .setMessage("اعمل مفتاح مجاني من aistudio.google.com/apikey وألصقو هنا. المفتاح بيفضل في التلفون.\n\n" +
+                "لمن يكون شغّال، أي جملة تتقال جنب التلفون بترسل لـ Google عشان تتكتب. وفي الخطة المجانية Google ممكن تستعملها في تحسين منتجاتها.")
             .setView(field)
             .setPositiveButton("حفظ") { _, _ ->
                 val k = field.text.toString().trim()
                 if (k.isEmpty()) off() else {
-                    prefs.edit().putString("stt_key", k).apply()
+                    prefs.edit().putString("gemini_key", k).apply()
                     JarvisService.instance?.listeningChanged()
                 }
             }
             .setNeutralButton("افتح الموقع") { _, _ ->
                 off()
-                try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://console.groq.com/keys"))) } catch (_: Exception) {}
+                try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))) } catch (_: Exception) {}
             }
             .setNegativeButton("إلغاء") { _, _ -> off() }
             .setOnCancelListener { off() }
@@ -452,14 +453,14 @@ class MainActivity : AppCompatActivity() {
                         toast("اسمح لزول بالوصول للملفات عشان يلقى الرسايل الصوتية")
                         JarvisService.instance?.openFilesAccess()
                     }
-                    if (groqKeyMissing()) toast("محتاج مفتاح Groq: شغّل «اسمع عن طريق Groq Whisper» وحط المفتاح")
+                    if (geminiKeyMissing()) toast("محتاج مفتاح Gemini: شغّل «اسمع عن طريق Gemini» وحط المفتاح")
                 }
                 if (id == R.id.switchBubble) JarvisService.instance?.let { if (checked) it.showBubble() else it.hideBubble() }
                 if (key.startsWith("prayer_")) { ProactiveReceiver.schedulePrayer(this); renderPrayer() }
                 if (key == "remote_on" && checked) enableRemote()
                 if (key == "stop_button") JarvisService.instance?.refreshStopButton()
                 if (key == "stt_cloud") {
-                    if (checked && groqKeyMissing()) askGroqKey(id) else JarvisService.instance?.listeningChanged()
+                    if (checked && geminiKeyMissing()) askGeminiKey(id) else JarvisService.instance?.listeningChanged()
                 }
                 if (key == "fall_on" || key == "switch_volume" || key == "remote_on") { JarvisService.instance?.applyCareSettings(); renderCare() }
                 if (key == "azkar_alert") {
@@ -473,10 +474,10 @@ class MainActivity : AppCompatActivity() {
                 renderDiag()
             }
         }
-        findViewById<MaterialSwitch>(R.id.switchWhisper).setOnCheckedChangeListener { _, checked ->
+        findViewById<MaterialSwitch>(R.id.switchOfflineEar).setOnCheckedChangeListener { _, checked ->
             if (loading) return@setOnCheckedChangeListener
-            prefs.edit().putString("engine", if (checked) "whisper" else "google").apply()
-            JarvisService.instance?.resetWhisper()
+            prefs.edit().putString("engine", if (checked) "offline" else "google").apply()
+            JarvisService.instance?.resetOfflineEar()
         }
         findViewById<MaterialButtonToggleGroup>(R.id.langGroup).addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (isChecked && !loading) prefs.edit().putString("lang", if (checkedId == R.id.btnAr) "ar-SA" else "en-US").apply()
@@ -515,17 +516,10 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.btnSettingsExport).setOnClickListener { saveSettings(); exportSettingsFile.launch("zol-settings.json") }
         findViewById<View>(R.id.btnSettingsImport).setOnClickListener { importSettingsFile.launch(arrayOf("application/json", "text/plain", "*/*")) }
-        findViewById<View>(R.id.btnLlmPick).setOnClickListener { pickLlm.launch(arrayOf("*/*")) }
         findViewById<View>(R.id.btnExport).setOnClickListener { saveSettings(); exportLearning() }
-        findViewById<View>(R.id.btnWhisperFolder).setOnClickListener { pickWhisperFolder.launch(null) }
-        findViewById<View>(R.id.btnWhisperCheck).setOnClickListener {
+        findViewById<View>(R.id.btnOfflineEar).setOnClickListener {
             val service = JarvisService.instance
-            if (service == null) toast("فعّل خدمة زول أولاً") else {
-                val line = service.whisperStatus()
-                JarvisService.history.add("${Brand.NAME}: $line")
-                toast(line)
-                refresh()
-            }
+            if (service == null) toast("فعّل خدمة زول أولاً") else { service.downloadOfflineEar(); toast("راقب المحادثة والتقدم فوق") }
         }
         findViewById<View>(R.id.btnBattery).setOnClickListener { requestBatteryExemption() }
         findViewById<View>(R.id.btnExactAlarm).setOnClickListener { openExactAlarms() }
@@ -620,7 +614,7 @@ class MainActivity : AppCompatActivity() {
             findViewById<EditText>(id).setText(prefs.getString(key, if (key == "wa_cc") "249" else ""))
         for ((id, key, default) in switchSettings)
             findViewById<MaterialSwitch>(id).isChecked = prefs.getBoolean(key, default)
-        findViewById<MaterialSwitch>(R.id.switchWhisper).isChecked = prefs.getString("engine", "google") == "whisper"
+        findViewById<MaterialSwitch>(R.id.switchOfflineEar).isChecked = prefs.getString("engine", "google") == "offline"
         findViewById<MaterialButtonToggleGroup>(R.id.langGroup)
             .check(if (prefs.getString("lang", "ar-SA") == "ar-SA") R.id.btnAr else R.id.btnEn)
         findViewById<MaterialButtonToggleGroup>(R.id.styleGroup)
@@ -1043,50 +1037,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** The person picks the folder that holds the Whisper files (any folder on the phone); they are copied into the app. */
-    private val pickWhisperFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        if (tree != null) {
-            toast("أنسخ ملفات Whisper، قد يستغرق دقيقة...")
-            Thread {
-                val result = try { importWhisperFiles(tree) } catch (e: Exception) { "تعذر النسخ: ${e.message}" }
-                runOnUiThread {
-                    JarvisService.instance?.resetWhisper()
-                    JarvisService.history.add("${Brand.NAME}: $result")
-                    toast(result)
-                    refresh()
-                }
-            }.start()
-        }
-    }
-
-    /** The person picks the small language model file; it is copied into the app (no download happens here). */
-    private val pickLlm = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            toast("أنسخ النموذج، قد يستغرق دقائق...")
-            Thread {
-                val result = try {
-                    var name = "model"
-                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) name = c.getString(0)
-                    }
-                    val dir = File(getExternalFilesDir(null), "llm").apply { mkdirs() }
-                    val target = File(dir, "model.task")
-                    contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { input.copyTo(it) } }
-                    prefs.edit().putString("llm_name", name).putBoolean("llm_on", true).apply()
-                    if (target.length() < 1_000_000) "الملف صغير جداً، تأكد أنه ملف .task" else "نسخت النموذج ($name). فعّلته."
-                } catch (e: Exception) {
-                    "تعذر النسخ: ${e.message}"
-                }
-                runOnUiThread {
-                    findViewById<MaterialSwitch>(R.id.switchLlm).isChecked = prefs.getBoolean("llm_on", false)
-                    JarvisService.history.add("${Brand.NAME}: $result")
-                    toast(result)
-                    refresh()
-                }
-            }.start()
-        }
-    }
-
     /** Shares what the person taught Zol (sentences, dialect words, unknown sentences) so the dialect can be improved. */
     private fun exportLearning() {
         val text = buildString {
@@ -1235,29 +1185,6 @@ class MainActivity : AppCompatActivity() {
                 toast("الملف غير صالح: ${e.message}")
             }
         }
-    }
-
-    private fun importWhisperFiles(tree: Uri): String {
-        val target = File(getExternalFilesDir(null), "whisper").apply { mkdirs() }
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val files = ArrayList<Pair<String, String>>()
-        contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
-            while (c.moveToNext()) files.add(c.getString(0) to c.getString(1))
-        }
-        val hasInt8 = files.any { it.second.endsWith(".int8.onnx") }
-        var copied = 0
-        for ((id, name) in files) {
-            val wanted = name == "silero_vad.onnx" || name.endsWith("tokens.txt") ||
-                (hasInt8 && name.endsWith(".int8.onnx")) || (!hasInt8 && name.endsWith(".onnx"))
-            if (!wanted) continue
-            val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
-            contentResolver.openInputStream(uri)?.use { input ->
-                File(target, name).outputStream().use { input.copyTo(it) }
-            }
-            copied++
-        }
-        return if (copied == 0) "لم أجد ملفات Whisper في هذا المجلد." else "نسخت $copied ملفات. الآن فعّل مفتاح Whisper."
     }
 
     private class Step(val title: String, val done: Boolean, val button: String, val action: () -> Unit)

@@ -11,24 +11,23 @@ import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
+import com.k2fsa.sherpa.onnx.OfflineOmnilingualAsrCtcModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
 
 /**
- * EXPERIMENTAL offline listening: a small voice detector (Silero VAD) cuts out what was said and Whisper
- * (through the sherpa-onnx library) turns it into text. Nothing leaves the phone.
- * Needs the native libraries in jniLibs and the model files in [dir]; see [missing].
+ * Listening without internet: a small voice detector (Silero VAD) cuts out what was said and Meta's Omnilingual ASR
+ * (300M, through the sherpa-onnx library) turns it into text. Nothing leaves the phone. It needs about 800 MB of
+ * memory while it is loaded, so [release] it when the internet is back. The files come from [OfflinePack].
  */
-class WhisperEngine(private val context: Context) {
+class OfflineEar(private val context: Context) {
 
     private val rate = 16000
     private val ui = Handler(Looper.getMainLooper())
     private var recognizer: OfflineRecognizer? = null
     private var vad: Vad? = null
-    private var loadedLang = ""
 
     @Volatile private var cancelled = false
     /** [release] was asked while a round was still using the models: it is done when that round ends. */
@@ -36,43 +35,26 @@ class WhisperEngine(private val context: Context) {
     @Volatile var running = false
         private set
 
-    /** The folder the model files must be in (the person copies them there from the app). */
-    fun dir(): File = File(context.getExternalFilesDir(null), "whisper").apply { mkdirs() }
-
-    private fun pick(vararg suffixes: String): File? {
-        val files = dir().listFiles() ?: return null
-        for (s in suffixes) files.firstOrNull { it.name.endsWith(s) }?.let { return it }
-        return null
-    }
+    /** The folder the model files are downloaded to. */
+    fun dir(): File = File(context.getExternalFilesDir(null), "offline_ear").apply { mkdirs() }
 
     /** Names of the files still missing; empty means ready. */
     fun missing(): List<String> {
-        val out = ArrayList<String>()
-        if (pick("encoder.int8.onnx", "encoder.onnx") == null) out.add("*-encoder.int8.onnx")
-        if (pick("decoder.int8.onnx", "decoder.onnx") == null) out.add("*-decoder.int8.onnx")
-        if (pick("tokens.txt") == null) out.add("*-tokens.txt")
-        if (!File(dir(), "silero_vad.onnx").exists()) out.add("silero_vad.onnx")
-        return out
+        return (OfflinePack.FILES + "silero_vad.onnx").filter { File(dir(), it).length() == 0L }
     }
 
     /** Loads the models (a few seconds the first time). Returns an error text, or null when ready. */
-    private fun load(lang: String): String? {
-        if (recognizer != null && vad != null && loadedLang == lang) return null
+    private fun load(): String? {
+        if (recognizer != null && vad != null) return null
         freeModels()
         val absent = missing()
         if (absent.isNotEmpty()) return "ملفات ناقصة: " + absent.joinToString("، ")
-        val enc = pick("encoder.int8.onnx", "encoder.onnx")!!
-        val dec = pick("decoder.int8.onnx", "decoder.onnx")!!
-        val tok = pick("tokens.txt")!!
         recognizer = OfflineRecognizer(
             config = OfflineRecognizerConfig(
                 featConfig = FeatureConfig(sampleRate = rate, featureDim = 80),
                 modelConfig = OfflineModelConfig(
-                    whisper = OfflineWhisperModelConfig(
-                        encoder = enc.absolutePath, decoder = dec.absolutePath,
-                        language = lang, task = "transcribe", tailPaddings = 1000,
-                    ),
-                    tokens = tok.absolutePath, numThreads = 2, provider = "cpu", modelType = "whisper",
+                    omnilingual = OfflineOmnilingualAsrCtcModelConfig(model = File(dir(), OfflinePack.FILES[0]).absolutePath),
+                    tokens = File(dir(), OfflinePack.FILES[1]).absolutePath, numThreads = 4, provider = "cpu",
                 ),
                 decodingMethod = "greedy_search",
             ),
@@ -87,7 +69,6 @@ class WhisperEngine(private val context: Context) {
                 sampleRate = rate, numThreads = 1, provider = "cpu",
             ),
         )
-        loadedLang = lang
         return null
     }
 
@@ -103,7 +84,6 @@ class WhisperEngine(private val context: Context) {
         try { vad?.release() } catch (_: Throwable) {}
         recognizer = null
         vad = null
-        loadedLang = ""
     }
 
     fun cancel() { cancelled = true }
@@ -113,7 +93,7 @@ class WhisperEngine(private val context: Context) {
      * [onText] with the sentence, [onNothing] when nothing was said, [onError] when this engine cannot work.
      */
     @SuppressLint("MissingPermission")
-    fun listen(lang: String, onText: (String) -> Unit, onNothing: () -> Unit, onError: (String) -> Unit) {
+    fun listen(onText: (String) -> Unit, onNothing: () -> Unit, onError: (String) -> Unit) {
         if (running) return
         cancelled = false
         running = true
@@ -122,7 +102,7 @@ class WhisperEngine(private val context: Context) {
             var text: String? = null
             var failure: String? = null
             try {
-                failure = load(lang)
+                failure = load()
                 if (failure == null) {
                     val minBuffer = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                     record = AudioRecord(
@@ -177,7 +157,8 @@ class WhisperEngine(private val context: Context) {
         val r = recognizer ?: return ""
         val stream = r.createStream()
         try {
-            stream.acceptWaveform(samples, rate)
+            // half a second of silence at the end: a very short word ("نعم") is too short for the model alone
+            stream.acceptWaveform(samples + FloatArray(rate / 2), rate)
             r.decode(stream)
             return r.getResult(stream).text.trim()
         } finally {

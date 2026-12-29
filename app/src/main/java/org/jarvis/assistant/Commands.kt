@@ -47,7 +47,6 @@ sealed class Cmd {
     data class Seek(val forward: Boolean) : Cmd()            // ten seconds on or back
     data class SeeScreen(val question: String) : Cmd()       // a picture of the screen goes to a model that can see
     data class FindPhone(val on: Boolean) : Cmd()            // "انت وين؟": ring loud and flash, to be found
-    data class Game(val kind: String) : Cmd()                // riddle, quran
     data class Translate(val text: String) : Cmd()           // Arabic to English, anything else to Arabic
     data class TranslateMode(val on: Boolean) : Cmd()        // every sentence heard is translated and said
     object VoiceNote : Cmd()                                 // the last WhatsApp voice message, written out and read
@@ -60,7 +59,7 @@ sealed class Cmd {
     data class Rotate(val on: Boolean) : Cmd()               // auto-rotate
     data class KeepScreen(val on: Boolean) : Cmd()           // the screen stays on
     data class Calc(val text: String) : Cmd()
-    data class OfflinePack(val model: String) : Cmd()        // download listening without internet (base, small)
+    object OfflinePack : Cmd()                               // download listening without internet
     object Captions : Cmd()                                  // everything said, written in big letters
     data class Learn(val name: String) : Cmd()               // start watching; the name may come at the end
     data class LearnDone(val name: String) : Cmd()           // stop watching and keep it under this name
@@ -70,21 +69,15 @@ sealed class Cmd {
     data class ShareDialect(val community: Boolean) : Cmd()  // send what Zol learned: to someone, or to the community
     object CommunityDialects : Cmd()
     data class InstallDialect(val name: String) : Cmd()
-    object English : Cmd()                                   // a spoken English lesson
     object VoiceBank : Cmd()
     data class Pc(val what: String, val text: String = "") : Cmd()   // the phone as a computer's mouse and keyboard
     data class Eyes(val on: Boolean) : Cmd()                 // winks drive the switch scanning
     object StopAll : Cmd()                                   // every feature that is running stops
     data class VoicePrint(val what: String) : Cmd()          // learn, on, off: only the person's voice gives commands
     data class Correct(val text: String) : Cmd()             // "لا قصدي …": what the last sentence meant
-    object OfflineBrain : Cmd()
     data class AskMemory(val question: String) : Cmd()       // "أحمد قال لي شنو امبارح؟"
-    data class Secretary(val on: Boolean) : Cmd()             // answer messages for the person while they rest
-    object SecretaryReport : Cmd()
-    data class Persona(val id: String) : Cmd()               // how Zol talks; empty: say the choices
     object NextVoice : Cmd()                                 // the next Arabic voice of the phone
     data class SendPhoto(val name: String) : Cmd()           // the newest photo, described, then sent on WhatsApp
-    data class FindPhotos(val query: String) : Cmd()
     data class Tv(val action: String) : Cmd()                // the TV on the Wi-Fi: power, volup, chup, youtube, find…
     data class Photo(val seconds: Int) : Cmd()
     data class OpenChat(val name: String) : Cmd()
@@ -387,9 +380,8 @@ object Commands {
         listOf("وقف التدوير", "قفل التدوير", "الشاشه ما تلف", "ثبت الشاشه", "lock rotation") to Cmd.Rotate(false),
         listOf("خلي الشاشه شغاله", "خلي الشاشه ما تقفل", "ما تطفي الشاشه", "الشاشه ما تطفي", "keep the screen on", "keep screen on") to Cmd.KeepScreen(true),
         listOf("خلي الشاشه تقفل", "الشاشه تقفل عادي", "خلي الشاشه تطفي", "let the screen sleep") to Cmd.KeepScreen(false),
-        listOf("نزل الحزمه الكبيره", "حمل الحزمه الكبيره", "نزل حزمه بدون نت الكبيره") to Cmd.OfflinePack("small"),
         listOf("نزل حزمه بدون نت", "حمل حزمه بدون نت", "نزل الاستماع بدون نت", "حمل الاستماع بدون نت", "نزل حزمه الاوفلاين",
-            "download offline pack") to Cmd.OfflinePack("base"),
+            "نزل الحزمه الكبيره", "download offline pack") to Cmd.OfflinePack,
         listOf("اكتب الكلام", "اكتب لي الكلام", "اكتب الكلام البيتقال", "الكلام مكتوب", "الترجمه المكتوبه", "وضع الكتابه",
             "ترجمه مكتوبه", "live captions", "captions") to Cmd.Captions,
         listOf("رسل لهجتي للمجتمع", "ارسل لهجتي للمجتمع", "شارك لهجتي مع المجتمع", "contribute my dialect") to Cmd.ShareDialect(true),
@@ -409,9 +401,6 @@ object Commands {
         listOf("انت وين", "انتي وين", "وينك", "التلفون وين", "تلفوني وين", "وين التلفون", "وين تلفوني", "الموبايل وين",
             "where are you", "find my phone", "find the phone") to Cmd.FindPhone(true),
         listOf("لقيتك", "لقيتو", "لقيته", "لقيت التلفون", "found you", "found it", "found the phone") to Cmd.FindPhone(false),
-        listOf("مسابقه قران", "مسابقه القران", "اسالني في القران", "اختبرني في القران", "مسابقه", "quran quiz", "quiz") to Cmd.Game("quran"),
-        listOf("اديني لغز", "ادينا لغز", "احجيني", "حجيني", "احجيه", "حجوه", "حجوات", "الغاز", "لغز", "ونسني", "العب معاي",
-            "نلعب", "riddle", "tell me a riddle", "play a game") to Cmd.Game("riddle"),
         listOf("وصف الصوره", "وصف لي الصوره", "اوصف الصوره", "اوصف لي الصوره", "صف الصوره", "صف لي الصوره", "شنو في الصوره",
             "الصوره فيها شنو", "شنو الصوره دي", "الصوره دي شنو", "شوف الصوره", "شوف لي الصوره", "شوف الشاشه", "شوف لي الشاشه",
             "وصف الشاشه بالتفصيل", "وصف لي الشاشه بالتفصيل", "describe the picture", "describe the image", "describe the photo",
@@ -813,20 +802,12 @@ object Commands {
         rest(w, "اكتب في الكمبيوتر", "اكتب للكمبيوتر", "اكتب في التلفزيون", "type on the computer")?.let { r ->
             if (r.isNotBlank()) return Cmd.Pc("type", r)
         }
-        rest(w, "اتكلم زي", "اتكلم بطريقه", "خليك", "بقي", "talk like")?.let { r -> Personas.find(r)?.let { return Cmd.Persona(it.id) } }
-        if (t in setOf("شخصيات زول", "غير شخصيتك", "غير طريقه كلامك", "change personality")) return Cmd.Persona("")
         if (t in setOf("غير الصوت", "غير صوتك", "صوت تاني", "change voice", "another voice")) return Cmd.NextVoice
-        if (t in setOf("رد بدالي", "رد بالنيابه عني", "شغل السكرتير", "وضع السكرتير", "secretary mode")) return Cmd.Secretary(true)
-        if (t in setOf("وقف السكرتير", "اقفل السكرتير", "خلاص السكرتير", "stop secretary")) return Cmd.Secretary(false)
-        if (t in setOf("شنو الحصل", "حصل شنو", "شنو الرديت عليهو", "ملخص السكرتير", "what happened")) return Cmd.SecretaryReport
         TvRemote.action(t)?.let { return Cmd.Tv(it) }
         rest(w, "ارسل اخر صوره", "رسل اخر صوره", "ارسل الصوره الاخيره", "رسل الصوره الاخيره", "ابعت اخر صوره", "ارسل اخر صوره ل",
             "send the last photo to", "send my last photo to")?.let { r -> Fun.voiceTarget(r).takeIf { it.isNotBlank() }?.let { return Cmd.SendPhoto(trimTail(it)) } }
-        rest(w, "وريني صور", "ورني صور", "افتح صور", "افتح الصور", "لقي لي صور", "فتش في الصور عن", "وريني الصور", "وين صوره", "وين الصوره", "show me photos of",
-            "find photos of", "show me pictures of")?.let { r -> if (r.isNotBlank()) return Cmd.FindPhotos(r) }
         if (LifeLog.isQuestion(t)) return Cmd.AskMemory(t)
         rest(w, "اقرا رسايل", "اقرا لي رسايل", "اقرا رسائل", "رسايل")?.let { r -> if (r.isNotBlank() && words(r).size <= 3) return Cmd.AskMemory("رسايل $r") }
-        if (t in setOf("نزل العقل بدون نت", "نزل الذكاء بدون نت", "حمل العقل بدون نت", "نزل عقل زول", "download offline brain")) return Cmd.OfflineBrain
         if (t in setOf("اتعلم صوتي", "اعرف صوتي", "بصمه صوتي", "سجل بصمه صوتي", "سجل صوتي عشان تعرفني", "learn my voice")) return Cmd.VoicePrint("learn")
         if (t in setOf("اسمع اي زول", "اي زول", "اي واحد", "كل الناس", "اسمع كل الناس", "وقف بصمه الصوت", "اقفل بصمه الصوت", "listen to anyone")) return Cmd.VoicePrint("off")
         if (t in setOf("اسمع صوتي بس", "شغل بصمه الصوت", "only my voice")) return Cmd.VoicePrint("on")
@@ -838,8 +819,6 @@ object Commands {
         if (t in setOf("رسل لهجتي للمجتمع", "ارسل لهجتي للمجتمع", "شارك لهجتي مع المجتمع", "contribute my dialect")) return Cmd.ShareDialect(true)
         if (t in setOf("شارك لهجتي", "صدر لهجتي", "ارسل لهجتي", "رسل لهجتي", "share my dialect")) return Cmd.ShareDialect(false)
         if (t in setOf("اكتب الكلام", "اكتب لي الكلام", "اكتب الكلام البيتقال", "اكتب لي الكلام البيتقال")) return Cmd.Captions
-        if (t in setOf("علمني انجليزي", "علمني الانجليزي", "درس انجليزي", "درس الانجليزي", "نتعلم انجليزي", "اتعلم انجليزي",
-                "عايز اتعلم انجليزي", "درسني انجليزي", "teach me english", "english lesson")) return Cmd.English
         rest(w, "نزل لهجه", "ثبت لهجه", "حمل لهجه", "install dialect")?.let { r -> if (r.isNotBlank()) return Cmd.InstallDialect(trimTail(r)) }
         macroOf(w, t)?.let { return it }
         talkOf(w, t)?.let { return it }
@@ -1045,10 +1024,10 @@ object Commands {
         return null
     }
 
-    /** Modes that take over listening (a game, the prayer beads, ringing...) start only when said plainly. */
-    private fun neverGuessed(cmd: Cmd) = cmd is Cmd.Tasbeeh || cmd is Cmd.Sleep || cmd is Cmd.Game || cmd is Cmd.FindPhone ||
+    /** Modes that take over listening (the prayer beads, ringing...) start only when said plainly. */
+    private fun neverGuessed(cmd: Cmd) = cmd is Cmd.Tasbeeh || cmd is Cmd.Sleep || cmd is Cmd.FindPhone ||
         cmd is Cmd.TranslateMode || cmd is Cmd.KeepScreen || cmd is Cmd.Rotate || cmd is Cmd.Dim || cmd is Cmd.VoiceNote || cmd is Cmd.Pc ||
-        cmd is Cmd.Eyes || cmd is Cmd.English || cmd is Cmd.Captions
+        cmd is Cmd.Eyes || cmd is Cmd.Captions
 
     /** Last resort for a short sentence: a known phrase that sounds almost the same (one sound different). */
     private fun nearest(t: String, wordCount: Int): Cmd? {

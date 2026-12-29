@@ -45,8 +45,8 @@ Open `jarvis-android` in Android Studio, Sync, Run. Follow the setup card, then 
 | الميزة | ما يلزم |
 |---|---|
 | التعرف دون إنترنت | حزمة صوت عربي من إعدادات Google (الخطوة 4 في البطاقة) |
-| محرك Whisper | ملفات النموذج + مجلد من الهاتف (`setup_whisper.ps1`) |
-| نموذج لغوي محلي | ملف `.task` (مثلاً Qwen2.5-0.5B من litert-community) يُختار من الإعدادات |
+| استماع أدق للهجة (Gemini) | مفتاح مجاني من aistudio.google.com/apikey، وإنترنت |
+| الاستماع بدون نت (Omnilingual ASR) | تنزيل 365 ميقا من داخل زول، ورام 4 قيقا |
 | البيت الذكي | `esp32/jarvis_home/jarvis_home.ino` على لوحة ESP32 |
 | نسخة الكمبيوتر | `jarvis.py` (Python)، انظر مجلد `jarvis` |
 
@@ -59,8 +59,8 @@ python test_shared_cases.py    # الكمبيوتر: يفحص الجدول ال�
 
 ## الخصوصية | Privacy
 
-الصوت يُعالج على الهاتف إن فعّلت الحزمة المحلية أو Whisper، وإلا يستخدم خدمة التعرف في Google. لا يرسل المشروع شيئاً إلى خادم خاص به. الإنترنت يُستخدم فقط عند تفعيلك الوضع الذكي عبر خادم تحدده، أو إنذار الطوارئ عبر ntfy.
-Audio is processed on the phone when you enable the offline pack or Whisper; otherwise Google's recogniser is used. The project has no server of its own.
+الصوت يُعالج على الهاتف إن فعّلت الاستماع بدون نت، وإلا يستخدم خدمة التعرف في Google. إن فعّلت الاستماع عن طريق Gemini تُرسل كل جملة تُقال قرب الهاتف إلى Google، وقد تستعملها في الخطة المجانية لتحسين منتجاتها. لا يرسل المشروع شيئاً إلى خادم خاص به. الإنترنت يُستخدم فقط عند تفعيلك الوضع الذكي عبر خادم تحدده، أو إنذار الطوارئ عبر ntfy.
+Audio is processed on the phone when you enable offline listening; otherwise Google's recogniser is used. With Gemini listening on, every sentence said near the phone goes to Google, which may use it to improve its products on the free tier. The project has no server of its own.
 
 ## المساهمة | Contribute
 

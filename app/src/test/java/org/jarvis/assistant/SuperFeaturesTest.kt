@@ -13,15 +13,9 @@ class SuperFeaturesTest {
         assertEquals(Cmd.VoicePrint("learn"), Commands.parse("زول اعرف صوتي"))
         assertEquals(Cmd.VoicePrint("off"), Commands.parse("زول اسمع كل الناس"))
         assertEquals(Cmd.Correct("افتح الواتساب"), Commands.parse("زول لا قصدي افتح الواتساب"))
-        assertEquals(Cmd.OfflineBrain, Commands.parse("زول نزل العقل بدون نت"))
         assertEquals(Cmd.AskMemory("احمد قال لي شنو امبارح"), Commands.parse("زول احمد قال لي شنو امبارح"))
-        assertEquals(Cmd.Secretary(true), Commands.parse("زول رد بدالي"))
-        assertEquals(Cmd.SecretaryReport, Commands.parse("زول شنو الحصل"))
-        assertEquals(Cmd.Persona("calm"), Commands.parse("زول اتكلم زي الهادي"))
-        assertEquals(Cmd.Persona(""), Commands.parse("زول شخصيات زول"))
         assertEquals(Cmd.NextVoice, Commands.parse("زول غير الصوت"))
         assertEquals(Cmd.SendPhoto("أمي"), Commands.parse("زول ارسل اخر صورة لـ أمي".replace("لـ ", "ل ")))
-        assertEquals(Cmd.FindPhotos("العيد"), Commands.parse("زول وريني صور العيد"))
         assertEquals(Cmd.Tv("volup"), Commands.parse("زول علي التلفزيون"))
         assertEquals(Cmd.Tv("youtube"), Commands.parse("زول شغل يوتيوب في التلفزيون"))
         assertEquals(Cmd.Tv("chup"), Commands.parse("زول القناة الجاية في التلفزيون"))
@@ -56,19 +50,7 @@ class SuperFeaturesTest {
         assertEquals(3, LifeLog.decode(list.joinToString("\n") { LifeLog.encode(it) }).size)
         assertTrue(LifeLog.isQuestion("احمد قال لي شنو"))
         assertFalse(LifeLog.isQuestion("افتح الواتساب"))
-        assertTrue(LifeLog.looksLikePlan("بكرة الساعة 5 عندنا عزومة في البيت"))
-        assertFalse(LifeLog.looksLikePlan("كيفك يا زول"))
         assertEquals(3, LifeLog.trim(list + LifeLog.Entry(now - 40 * day, "wa", "x", "قديم"), now).size)
-    }
-
-    @Test fun photos() {
-        assertEquals(listOf("عيد"), Photos.terms("وريني صور العيد"))
-        assertTrue(Photos.score("أطفال في العيد، Eid children", Photos.terms("العيد")) > 0)
-        val c = Photos.parseCaptions("1: عرس في صالة، wedding hall\n2. حديقة البيت، garden\nكلام زايد", 3)
-        assertEquals("عرس في صالة، wedding hall", c[0])
-        assertEquals("حديقة البيت، garden", c[1])
-        assertNull(c[2])
-        assertEquals(mapOf(5L to "x"), Photos.decode(Photos.encode(mapOf(5L to "x"))))
     }
 
     @Test fun tv() {
@@ -91,17 +73,9 @@ class SuperFeaturesTest {
         assertEquals((0x80 or 126).toByte(), big[1])
     }
 
-    @Test fun personasAndAgent() {
-        assertEquals("formal", Personas.find("رسمي")?.id)
-        assertEquals("elder", Personas.find("زي الكبار")?.id)
-        assertNull(Personas.find("معاي"))
+    @Test fun agentTapsAPlace() {
         val s = Agent.parseStep("""{"action":"tap_xy","x":500,"y":250,"text":"زر البحث"}""")
         assertEquals(500, s?.x); assertEquals(250, s?.y)
         assertNull(Agent.parseStep("""{"action":"tap_xy","x":5000,"y":250}"""))
-    }
-
-    @Test fun brainFile() {
-        assertEquals("b.task", OfflinePack.pickTask(listOf("a.task" to 2_000_000_000L, "b.task" to 1_500_000_000L, "c.bin" to 10L, "tiny.task" to 10L)))
-        assertNull(OfflinePack.pickTask(listOf("README.md" to 100L)))
     }
 }

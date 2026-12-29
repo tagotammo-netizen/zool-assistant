@@ -1,0 +1,115 @@
+package org.jarvis.assistant
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.DataInputStream
+import java.net.ServerSocket
+import kotlin.concurrent.thread
+
+class GeminiEarTest {
+
+    /** A small stand-in for Google: [script] gets each text message of a connection and returns the answers; null ends it. */
+    private class Fake(val script: (connection: Int, message: String) -> List<String>?) {
+        val server = ServerSocket(0)
+        val seen = java.util.Collections.synchronizedList(ArrayList<String>())
+        @Volatile var connections = 0
+        init {
+            thread(isDaemon = true) {
+                while (true) {
+                    val s = try { server.accept() } catch (_: Exception) { return@thread }
+                    val id = ++connections
+                    val input = DataInputStream(s.getInputStream())
+                    val out = s.getOutputStream()
+                    try {
+                        val head = StringBuilder()
+                        while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+                        out.write("HTTP/1.1 101 Switching Protocols\r\n\r\n".toByteArray())
+                        while (true) {
+                            input.readUnsignedByte()
+                            var n = input.readUnsignedByte() and 0x7F
+                            if (n == 126) n = input.readUnsignedShort()
+                            val mask = ByteArray(4).also { input.readFully(it) }
+                            val d = ByteArray(n).also { input.readFully(it) }
+                            for (i in d.indices) d[i] = (d[i].toInt() xor mask[i % 4].toInt()).toByte()
+                            val text = String(d)
+                            seen.add(text)
+                            val answers = script(id, text)
+                            if (answers == null) { s.close(); break }
+                            for (a in answers) {
+                                val b = (if (a.startsWith("CLOSE")) byteArrayOf(3, 0xF0.toByte()) + a.drop(5).toByteArray() else a.toByteArray())
+                                out.write(if (a.startsWith("CLOSE")) 0x88 else 0x82)          // JSON in binary frames, as Google does
+                                if (b.size < 126) out.write(b.size) else { out.write(126); out.write(b.size shr 8); out.write(b.size and 0xFF) }
+                                out.write(b); out.flush()
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        val ear get() = GeminiEar("127.0.0.1", server.localPort, tls = false)
+    }
+
+    private val ready = """{"setupComplete":{}}"""
+    private fun answer(m: String, text: String) = when {
+        m.contains("\"setup\"") -> listOf(ready)
+        m.contains("activityEnd") -> listOf("""{"serverContent":{"interimInputTranscription":{"text":"زو"}}}""",
+            """{"serverContent":{"inputTranscription":{"text":"$text"}}}""", """{"serverContent":{"turnComplete":true}}""")
+        else -> emptyList()
+    }
+
+    @Test fun oneConnectionForManySentences() {
+        val f = Fake { _, m -> answer(m, "زول افتح الواتساب") }
+        val ear = f.ear
+        repeat(3) { assertEquals("زول افتح الواتساب", ear.transcribe("k", ByteArray(10_000), listOf("ar-EG"), listOf("زول"))) }
+        assertEquals(1, f.connections)
+        assertEquals(9, f.seen.count { it.contains("audio/pcm;rate=16000") })
+    }
+
+    @Test fun idleConnectionThatDiedIsOpenedAgain() {
+        var ends = 0
+        val f = Fake { _, m -> if (m.contains("activityEnd") && ++ends == 2) null else answer(m, "وقّف") }
+        val ear = f.ear
+        assertEquals("وقّف", ear.transcribe("k", ByteArray(2000), emptyList(), emptyList()))
+        assertEquals("وقّف", ear.transcribe("k", ByteArray(2000), emptyList(), emptyList()))
+        assertEquals(2, f.connections)
+    }
+
+    @Test fun wrongKeyIsSaidAndNotRepeated() {
+        val f = Fake { _, _ -> listOf("CLOSEAPI key not valid. Please pass a valid API key.") }
+        try { f.ear.transcribe("bad", ByteArray(2000), emptyList(), emptyList()); fail() }
+        catch (e: GeminiEar.Refused) { assertTrue(e.keyWrong); assertFalse(e.busy) }
+        assertEquals(1, f.connections)
+    }
+
+    @Test fun olderModelWhenTheNewOneIsMissing() {
+        val f = Fake { _, m -> if (m.contains(GeminiEar.MODELS[0])) listOf("CLOSEmodels/x is not found for API version v1beta") else answer(m, "نعم") }
+        assertEquals("نعم", f.ear.transcribe("k", ByteArray(2000), emptyList(), emptyList()))
+        assertTrue(f.seen.any { it.contains(GeminiEar.MODELS[1]) })
+    }
+
+    @Test fun wordsWithoutAnEndDoNotWaitLong() {
+        val f = Fake { _, m -> answer(m, "كم الساعة").filter { !it.contains("turnComplete") } }
+        val t = System.nanoTime()
+        assertEquals("كم الساعة", f.ear.transcribe("k", ByteArray(2000), emptyList(), emptyList()))
+        assertTrue((System.nanoTime() - t) / 1_000_000 < 3_000)
+    }
+
+    @Test fun messages() {
+        assertNull(GeminiEar.finalText("""{"serverContent":{"interimInputTranscription":{"text":"زول"}}}"""))
+        assertEquals("قال \"تمام\"", GeminiEar.finalText("""{"serverContent": {"inputTranscription": {"languageCode":"ar","text": "قال \"\u062a\u0645\u0627\u0645\""}}}"""))
+        val s = GeminiEar.setup("m", listOf("ar-EG"), listOf("أمي \"فاطمة\""))
+        assertTrue(s.contains("\"customVocabulary\":[\"أمي \\\"فاطمة\\\"\"]"))
+        assertEquals(s.count { it == '{' }, s.count { it == '}' })
+    }
+
+    @Test fun vocabulary() {
+        val v = Vocabulary.of("جوني", listOf("فاطمة", "فاطمة", "x"))
+        assertEquals("جوني", v[0]); assertEquals(1, v.count { it == "فاطمة" }); assertFalse("x" in v); assertTrue(v.size <= 120)
+    }
+
+    @Test fun noiseIsDropped() {
+        assertEquals("", cleanHeard("ترجمة نانسي قنقر")); assertEquals("", cleanHeard("شكرا للمشاهدة"))
+        assertEquals("افتح واتساب", cleanHeard("«افتح واتساب»")); assertEquals("", cleanHeard("Þú lofta hálf á whatsapp."))
+        assertEquals("زول افتح whatsapp", cleanHeard("زول افتح whatsapp")); assertEquals("", cleanHeard("你好 زول")); assertEquals("", cleanHeard(".."))
+    }
+}

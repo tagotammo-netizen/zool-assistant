@@ -63,16 +63,6 @@ object LifeLog {
         return verb && ask
     }
 
-    /** A message that may hold a plan with a time ("بكرة الساعة 5 عندنا عزومة"): only these go to the smart server. */
-    fun looksLikePlan(text: String): Boolean {
-        val n = Commands.normalize(text)
-        val time = Regex("(الساعه|ساعه|بكره|بكرة|الليله|الصباح|العصر|المغرب|العشاء|الجمعه|السبت|الاحد|الاتنين|التلات|الاربع|الخميس|" +
-            "tomorrow|tonight|at \\d|\\d{1,2}[:.]\\d{2}|\\d{1,2} ?(pm|am))").containsMatchIn(n)
-        val plan = Regex("(موعد|ميعاد|عزومه|اجتماع|مناسبه|عرس|سمايه|زياره|تعال|نتلاقي|نتقابل|نجي|جاين|حنجي|حاجي|دكتور|مستشفي|" +
-            "meeting|appointment|party|dinner|visit|come)").containsMatchIn(n)
-        return time && plan && n.length in 8..400
-    }
-
     fun format(e: Entry, now: Long): String {
         val mins = (now - e.time) / 60_000
         val ago = when {

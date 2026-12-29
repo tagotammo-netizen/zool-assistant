@@ -11,9 +11,6 @@ class FunAndTalkTest {
         assertEquals(Cmd.FindPhone(true), Commands.parse("زول انت وين"))
         assertEquals(Cmd.FindPhone(true), Commands.parse("زول التلفون وين"))
         assertEquals(Cmd.FindPhone(false), Commands.parse("زول لقيتك"))
-        assertEquals(Cmd.Game("riddle"), Commands.parse("زول اديني لغز"))
-        assertEquals(Cmd.Game("riddle"), Commands.parse("زول احجيني"))
-        assertEquals(Cmd.Game("quran"), Commands.parse("زول مسابقة قران"))
         assertEquals(Cmd.Translate("انا عايز موية"), Commands.parse("زول ترجم لي انا عايز موية بالانجليزي"))
         assertEquals(Cmd.TranslateMode(true), Commands.parse("زول وضع الترجمة"))
         assertEquals(Cmd.TranslateMode(false), Commands.parse("زول وقف الترجمة"))
@@ -26,27 +23,6 @@ class FunAndTalkTest {
     @Test fun oldCommandsStillWork() {
         assertEquals(Cmd.ReadNotifs, Commands.parse("زول اقرا الرسايل"))
         assertTrue(Commands.parse("زول وين انا") is Cmd.Describe)
-    }
-
-    @Test fun answers() {
-        val q = Fun.RIDDLES.first { it.reveal == "المشط" }
-        assertTrue(Fun.isRight(q, "المشط"))
-        assertTrue(Fun.isRight(q, "دا مشط ياخ"))
-        assertFalse(Fun.isRight(q, "الساعة"))
-        assertTrue(Fun.givesUp("والله ما عارف"))
-        assertTrue(Fun.stops("خلاص"))
-        assertFalse(Fun.stops("خلاصة الكلام"))
-    }
-
-    @Test fun quranQuiz() {
-        val r = java.util.Random(7)
-        repeat(200) {
-            val q = Fun.quranQuestion(r)
-            assertTrue(q.answers.isNotEmpty())
-            assertTrue(q.answers.any { a -> Fun.isRight(q, a) })     // its own answer counts as right
-        }
-        val kahf = Fun.Question("x", listOf("الكهف", "كهف"), "سورة الكهف")
-        assertTrue(Fun.isRight(kahf, "سورة الكهف"))
     }
 
     @Test fun found() {
