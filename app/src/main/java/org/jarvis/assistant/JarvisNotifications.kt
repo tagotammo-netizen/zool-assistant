@@ -37,7 +37,12 @@ class JarvisNotifications : NotificationListenerService() {
         if (n.category == Notification.CATEGORY_CALL) {
             val audio = getSystemService(AUDIO_SERVICE) as AudioManager
             if (speak && audio.mode == AudioManager.MODE_RINGTONE) {
-                service.announce("اتصال وارد من ${title.ifEmpty { "رقم غير معروف" }}. قل: أجب، أو: ارفض.", true, urgent = true)
+                val person = if (android.os.Build.VERSION.SDK_INT >= 28) try {
+                    @Suppress("DEPRECATION") (extras.getParcelable<android.os.Parcelable>("android.callPerson") as? android.app.Person)?.name?.toString()
+                } catch (_: Exception) { null } else null
+                val lines = listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT, Notification.EXTRA_SUB_TEXT)
+                    .map { extras.getCharSequence(it)?.toString() }
+                service.ringing(sbn.packageName, Commands.callerOf(listOf(person) + lines), n.actions?.toList().orEmpty())
             }
             return
         }

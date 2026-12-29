@@ -392,7 +392,7 @@ class JarvisService : AccessibilityService() {
         ensureRecognizer()
         listening = true
         errors = 0
-        log("أستمع الآن (المحرك: ${if (useOfflineEar()) "بدون نت" else if (cloudStt()) "Gemini" else engineLabel()}). قل: ${Commands.wakeWord} ثم الأمر.")
+        log("أستمع الآن (المحرك: ${if (useOfflineEar()) "بدون نت" else if (cloudStt()) "Gemini" else engineLabel()}). قول: يا ${Commands.wakeWord}، وبعدها الأمر.")
         paintBubble(false)
         main.removeCallbacks(alertsTask)
         main.postDelayed(alertsTask, 20_000)
@@ -730,7 +730,7 @@ class JarvisService : AccessibilityService() {
 
     /** Asked for every moment of sound, on the ear's thread. */
     private fun mayBarge(): Boolean {
-        if (heldAt != 0L || !bargeOn) return false
+        if (heldAt != 0L || !bargeOn || ring != null) return false      // his own "أرد ولا أرفض" must not answer the phone
         if (talk != null) return talkVoice?.playing == true
         return (warmBusy && warmPlayer?.playing == true) || clipPlayer != null || phoneSpeaking
     }
@@ -1570,6 +1570,104 @@ class JarvisService : AccessibilityService() {
         }
     }
 
+    // ---- the phone is ringing: "أرد ولا أرفض؟"
+
+    private class Ring(val pkg: String, val who: String, val actions: List<Notification.Action>, val since: Long) {
+        var asked = 1
+        var openedMic = false                             // listening was off: it is on only for this answer
+        var volume = -1                                   // the ringtone's own loudness, given back afterwards
+    }
+    @Volatile private var ring: Ring? = null
+
+    fun ringing(pkg: String, caller: String?, actions: List<Notification.Action>) {
+        main.post {
+            if (ring != null) return@post                 // the same call: its notification is renewed all the time
+            markActive()
+            // a bare number may be somebody the phone knows
+            val digits = caller.orEmpty().filter { it.isDigit() }
+            val who = (if (digits.length >= 6 && caller!!.none { it.isLetter() }) contactOf(caller) ?: caller else caller) ?: t("رقم ما معروف", "an unknown number")
+            val r = Ring(pkg, who, actions, SystemClock.elapsedRealtime())
+            ring = r
+            main.postDelayed(ringTick, 1_000)
+            val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+            // the ringtone goes down, or neither the question nor the answer is heard
+            try {
+                val now = audio.getStreamVolume(AudioManager.STREAM_RING)
+                if (now > 1) { audio.setStreamVolume(AudioManager.STREAM_RING, 1, 0); r.volume = now }
+            } catch (_: Exception) {}
+            arabic = true
+            val question = t("$who متصل بيك. أرد ولا أرفض؟", "$who is calling. Answer or reject?")
+            talk?.let { s ->
+                log("${Brand.NAME}: $question")
+                s.text("[From the phone, not from the person] The phone is ringing: $who. Ask them at once: أرد ولا أرفض؟ When they say answer, use command \"رد على المكالمة\"; when they say reject, use command \"ارفض المكالمة\".")
+                return@post
+            }
+            if (!listening && granted(Manifest.permission.RECORD_AUDIO)) { startListening(false); r.openedMic = listening }
+            offlineEar.cancel()
+            cancelRecognition()
+            log("${Brand.NAME}: $question")
+            say(question)
+        }
+    }
+
+    private val ringTick = object : Runnable {
+        override fun run() {
+            val r = ring ?: return
+            val still = (getSystemService(AUDIO_SERVICE) as AudioManager).mode == AudioManager.MODE_RINGTONE
+            if (!still || SystemClock.elapsedRealtime() - r.since > 60_000) { ringOver(); return }
+            main.postDelayed(this, 1_000)
+        }
+    }
+
+    /** Answered, refused, or the caller gave up: everything as it was before. */
+    private fun ringOver() {
+        val r = ring ?: return
+        ring = null
+        main.removeCallbacks(ringTick)
+        if (r.volume >= 0) try { (getSystemService(AUDIO_SERVICE) as AudioManager).setStreamVolume(AudioManager.STREAM_RING, r.volume, 0) } catch (_: Exception) {}
+        if (r.openedMic && listening) stopListening(false)
+    }
+
+    /** Heard while it rings. True when it was the answer. */
+    private fun ringHeard(list: List<String>): Boolean {
+        val r = ring ?: return false
+        if (talk != null || list.any { Commands.isEmergency(it) }) return false
+        val yes = list.firstNotNullOfOrNull { Commands.callAnswer(it) }
+        val heard = list.firstOrNull().orEmpty()
+        if (yes == null) {
+            if (heard.isBlank() || Commands.stripWake(heard)?.let { Commands.parse(it) } != null) return false
+            // said something else: asked once more, never guessed
+            if (r.asked < 2 && !ownVoice.isEcho(heard, SystemClock.elapsedRealtime())) { r.asked++; log("سمعت: $heard"); respond(t("أرد ولا أرفض؟", "Answer or reject?")) } else resume(200)
+            return true
+        }
+        log("سمعت: $heard")
+        val said = if (yes) answerCall() else endCall()
+        log("${Brand.NAME}: $said")
+        beep(2)
+        // answered: Zol says nothing into the call
+        if (yes) main.postDelayed({ ringOver() }, 500) else { ringOver(); if (listening) resume(300) }
+        return true
+    }
+
+    /** A call inside another app (WhatsApp): its own button, because Android's way is only for the phone's calls. */
+    private fun ringButton(answer: Boolean): Boolean {
+        val r = ring ?: return false
+        if (r.pkg == getSystemService(TelecomManager::class.java).defaultDialerPackage) return false
+        val words = if (answer) listOf("رد", "اجابه", "اجب", "قبول", "answer", "accept") else listOf("رفض", "ارفض", "decline", "reject", "dismiss")
+        val button = r.actions.firstOrNull { a -> Commands.normalize(a.title?.toString().orEmpty()).trim().split(' ').any { it in words } } ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= 34) button.actionIntent.send(this, 0, null, null, null, null,
+                android.app.ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle())
+            else button.actionIntent.send()
+            true
+        } catch (_: Exception) { false }
+    }
+
+    private fun contactOf(number: String): String? = if (!granted(Manifest.permission.READ_CONTACTS)) null else try {
+        contentResolver.query(Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number)),
+            arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    } catch (_: Exception) { null }
+
     /** Short tones, for a person who may not be looking at the screen: 1 = I am listening, 2 = on it, 3 = did not understand. */
     private fun beep(kind: Int) {
         if (!prefs.getBoolean("tones", true) || mode() == "night") return
@@ -1636,6 +1734,8 @@ class JarvisService : AccessibilityService() {
     // deprecated since Android 10 in favour of InCallService, but still the only way for an assistant that is not the dialer
     @Suppress("MissingPermission", "DEPRECATION")
     private fun answerCall(): String {
+        if (talk != null) main.postDelayed({ endTalk("") }, 300)      // the microphone belongs to the call now
+        if (ringButton(true)) return t("أجبت.", "Answered.")
         if (Build.VERSION.SDK_INT < 26) return t("هذا الهاتف لا يدعم الرد بالصوت.", "This phone cannot answer by voice.")
         if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) return t("أحتاج إذن الرد على المكالمات. امنحه من التطبيق.", "I need the answer-calls permission.")
         (getSystemService(TELECOM_SERVICE) as TelecomManager).acceptRingingCall()
@@ -1644,6 +1744,7 @@ class JarvisService : AccessibilityService() {
 
     @Suppress("MissingPermission", "DEPRECATION")
     private fun endCall(): String {
+        if (ringButton(false)) return t("رفضت المكالمة.", "Rejected.")
         if (Build.VERSION.SDK_INT < 28) return t("هذا الهاتف لا يدعم إنهاء المكالمة بالصوت.", "This phone cannot end calls by voice.")
         if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) return t("أحتاج إذن إدارة المكالمات. امنحه من التطبيق.", "I need the call permission.")
         val ended = (getSystemService(TELECOM_SERVICE) as TelecomManager).endCall()
@@ -4530,6 +4631,7 @@ class JarvisService : AccessibilityService() {
     private fun processResults(list: List<String>) {
         if (talk != null) return                              // heard just before the conversation began
         if (heldAt != 0L && !bargeHeard(list)) return
+        if (ring != null && ringHeard(list)) return
         run {
             val heard = list.firstOrNull().orEmpty()
             val now = SystemClock.elapsedRealtime()
@@ -4641,7 +4743,7 @@ class JarvisService : AccessibilityService() {
         main.removeCallbacks(readAdvance)
         val question = pending?.takeIf { SystemClock.elapsedRealtime() < pendingUntil }
         val answer = if (question != null) Commands.yesNo(text) else null
-        if (question == null || answer == null) arabic = text.isBlank() || Commands.isArabic(text)
+        if (question == null || answer == null) { if (text.isBlank() || text.any { it.isLetter() }) arabic = text.isBlank() || Commands.isArabic(text) }      // a number is no language
         try {
             if (question != null && answer != null) {
                 pending = null
@@ -6804,11 +6906,15 @@ class JarvisService : AccessibilityService() {
     // ------------------------------------------------------------------ calls and messages
 
     /** Best matching contact for a spoken name: (display name, phone number). */
+    private var soundMatch = false                        // the last contact was found by its sound only
+
     private fun findContact(spoken: String): Pair<String, String>? {
         val wanted = Commands.nameCandidates(spoken)
         if (wanted.isEmpty()) return null
         var best: Pair<String, String>? = null
         var bestScore = 0
+        soundMatch = false
+        val alike = HashMap<Pair<String, String>, Int>()
         contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
@@ -6831,7 +6937,14 @@ class JarvisService : AccessibilityService() {
                     bestScore = score
                     best = name to number
                 }
+                if (bestScore == 0) wanted.mapNotNull { Commands.soundsLike(it, name) }.minOrNull()?.let { alike[name to number] = it }
             }
+        }
+        // "نفوه" for "Nfoo": the nearest sound, and only when no other name is as near
+        if (best == null && alike.isNotEmpty()) {
+            val near = alike.values.min()
+            val names = alike.filterValues { it == near }.keys
+            if (names.distinctBy { it.first }.size == 1) { best = names.first(); soundMatch = true }
         }
         return best
     }
@@ -6851,6 +6964,7 @@ class JarvisService : AccessibilityService() {
         if (!granted(Manifest.permission.READ_CONTACTS)) return t("لا يوجد إذن لجهات الاتصال.", "Contacts permission missing.")
         val contact = resolveContact(target) ?: return t("لم أجد \"$target\" في جهات الاتصال.", "I cannot find \"$target\" in contacts.")
         lastContact = contact.first
+        if (soundMatch) return ask(t("تقصد ${contact.first}؟ أتصل بيهو؟ نعم أو لا.", "Do you mean ${contact.first}? Call? Yes or no.")) { dial(contact.second) }
         val result = dial(contact.second)
         return if (result == t("جاري الاتصال.", "Calling.")) t("أتصل بـ ${contact.first}.", "Calling ${contact.first}.") else result
     }

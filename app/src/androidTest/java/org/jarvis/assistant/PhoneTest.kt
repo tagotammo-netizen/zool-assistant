@@ -387,6 +387,21 @@ class PhoneTest {
         healthy("close")
     }
 
+    /** A real incoming call from the emulator's network cannot be made here, so the ringing itself is played: asked by name, and nothing left over. */
+    @Test fun h78_anIncomingCall() {
+        val s = JarvisService.instance!!
+        inst.runOnMainSync { s.stopListening(); JarvisService.history.clear() }
+        s.ringing("com.whatsapp", "نفوه", emptyList())
+        s.ringing("com.whatsapp", "نفوه", emptyList())
+        SystemClock.sleep(700)
+        assertEquals("${history()}", 1, history().count { it.contains("نفوه متصل بيك. أرد ولا أرفض") })
+        wait("It listens for the answer or says why not", 5_000) { s.listening || history().any { it.contains("محرك") } }
+        SystemClock.sleep(3_000)                              // the phone is not ringing: it is over
+        assertFalse("listening is off again, as it was", s.listening)
+        healthy("a call")
+        assertTrue("${say("رقم اثنين")}", history().none { it.contains("Done") || it.contains("There is no") })
+    }
+
     /** Reading the screen stops at a word, and Zol is ready at once. */
     @Test fun h8_readingStops() {
         open(FeaturesActivity::class.java); SystemClock.sleep(800)

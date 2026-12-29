@@ -577,9 +577,88 @@ object Commands {
             (start + 1 < w.size && normalize(w[start] + w[start + 1]).let { it in WAKE || it in chosenWake })
     }
 
+    private fun isYaZol(w: List<String>, i: Int): Int {                 // how many words it takes at [i]; 0: it is not there
+        fun wake(s: String) = normalize(s).trim().let { it in WAKE || it in chosenWake || skeleton(s) in WAKE_SOUNDS }
+        val n = normalize(w[i]).trim()
+        if (n == "يا" && i + 1 < w.size && wake(w[i + 1])) return 2
+        return if (n.length > 3 && n.startsWith("يا") && n.drop(2) in chosenWake) 1 else 0
+    }
+
+    /**
+     * "على اليمين. يا زول افتح الواتساب": other words were caught before the call. The last "يا زول" counts when a command
+     * follows it, and so does the wake word that opens a new sentence. "شفت يا زول الكورة امبارح" is talk, not a command.
+     */
+    private fun lateWake(w: List<String>): String? {
+        for (i in w.size - 2 downTo 1) {
+            var size = isYaZol(w, i)
+            if (size == 0 && w[i - 1].last() in ".؟!?،" && normalize(w[i]).trim().let { it in WAKE || it in chosenWake }) size = 1
+            if (size == 0 || i + size >= w.size) continue
+            val rest = w.drop(i + size).joinToString(" ")
+            val cmd = parse(rest) ?: continue
+            if (cmd is Cmd.Chat) continue
+            return rest
+        }
+        return null
+    }
+
+    /** "أرد ولا أرفض؟": true to answer, false to refuse. Null when it is not clear, or when both words are there (Zol's own question). */
+    fun callAnswer(text: String): Boolean? {
+        val w = normalize(text).split(' ').filter { it.isNotEmpty() && it != "يا" && it != "زول" && it != "ولا" }
+        if (w.isEmpty() || w.size > 5) return null
+        val no = w.any { it in setOf("ارفض", "ارفضو", "ارفضه", "ارفضها", "رفض", "اقفل", "اقفلو", "قفل", "اقطع", "reject", "decline") }
+        val yes = w.any { it in setOf("رد", "ارد", "ردي", "ردو", "اجب", "افتح", "افتحو", "answer") }
+        if (no && yes) return null
+        if (no) return if (w.any { it in setOf("ما", "لا") }) null else false
+        if (w.any { it == "ما" }) return null
+        if (yes) return if ("لا" in w) null else true
+        return if (w.size <= 2 && w.all { it in setOf("نعم", "ايوه", "ايوا", "اي", "تمام", "اها", "yes", "ok") }) true else null
+    }
+
+    /** Who is calling, from the many places phones write it. "الهاتف" or "مكالمة واردة" is no name. */
+    fun callerOf(places: List<String?>): String? = places.map { it.orEmpty().filter { c -> c.category != CharCategory.FORMAT }.trim() }.firstOrNull { p ->
+        val n = normalize(p).trim()
+        n.isNotEmpty() && n !in setOf("الهاتف", "هاتف", "التلفون", "تلفون", "phone", "dialer", "اتصال", "المكالمات", "call", "الاتصال") &&
+            listOf("وارده", "وارد", "incoming", "مكالمه صوتيه", "مكالمه فيديو", "voice call", "video call", "ringing", "يرن").none { it in n }
+    }
+
+    /**
+     * A name as it sounds with its vowels, so an Arabic "نفوه" finds "Nfoo". Used only between the two scripts,
+     * and only among names whose consonants already agree.
+     */
+    fun voiced(s: String): String {
+        val sb = StringBuilder()
+        for (c in normalize(s)) {
+            val out = when (c) {
+                'ا', 'a', 'e' -> 'a'
+                'و', 'o', 'u', 'w' -> 'o'
+                'ي', 'i', 'y' -> 'i'
+                'ه', 'ح', 'h' -> 'h'
+                else -> skeleton(c.toString()).firstOrNull() ?: continue
+            }
+            if (sb.isEmpty() || sb.last() != out) sb.append(out)
+        }
+        return sb.toString().removeSuffix("h")
+    }
+
+    /** How near a contact's name written in the other script is: 0 is the same sound, null is another name. Arabic leaves short vowels out, so only additions are allowed. */
+    fun soundsLike(spoken: String, name: String): Int? {
+        if (isArabic(spoken) == isArabic(name)) return null
+        val said = skeleton(spoken)
+        if (said.length < 2) return null
+        return (listOf(name) + words(name)).filter { skeleton(it) == said }
+            .mapNotNull { n ->
+                val a = voiced(n); val b = voiced(spoken)
+                val (long, short) = if (a.length >= b.length) a to b else b to a
+                var at = 0
+                for (c in long) if (at < short.length && c == short[at]) at++
+                if (at == short.length) long.length - short.length else null
+            }.minOrNull()?.takeIf { it <= 4 }
+    }
+
     /** Returns the command part if the wake word was said ("" if only the wake word), else null. */
     fun stripWake(text: String): String? {
         val w = words(text)
+        lateWake(w)?.let { return it }
         // a chosen everyday word like "زول" wakes only at the start ("زول افتح…", "يا زول افتح…") or at the end,
         // so "شفت زول ساكن هناك" said to someone else does not wake it
         val chosen = chosenWake
