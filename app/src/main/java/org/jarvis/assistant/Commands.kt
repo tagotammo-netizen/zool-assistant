@@ -72,6 +72,8 @@ sealed class Cmd {
     object VoiceBank : Cmd()
     data class Pc(val what: String, val text: String = "") : Cmd()   // the phone as a computer's mouse and keyboard
     data class Eyes(val on: Boolean) : Cmd()                 // winks drive the switch scanning
+    object CloseApp : Cmd()                                  // the app in front, closed and not only left
+    object LastApp : Cmd()                                   // the app that was in front before this one
     object StopAll : Cmd()                                   // every feature that is running stops
     data class Point(val label: String) : Cmd()              // show where a button is, without pressing it
     data class Feature(val title: String, val on: Boolean) : Cmd()   // one of Zol's own features by its name; no title: the list
@@ -351,8 +353,7 @@ object Commands {
         listOf("طفي الكشاف", "اطفي الكشاف", "اقفل الكشاف", "قفل الكشاف", "سكر الكشاف", "قفل الفلاش", "طفي الفلاش", "اطفي الفلاش", "flashlight off", "torch off", "turn off the flashlight") to Cmd.Flashlight(false),
         listOf("الاشعارات", "notifications") to Cmd.Global("notifications"),
         listOf("التطبيقات الاخيره", "التطبيقات المفتوحه", "بدل التطبيق", "recent apps", "recents") to Cmd.Global("recents"),
-        listOf("الشاشه الرئيسيه", "الرئيسيه", "للرئيسيه", "الهوم", "اطلع من التطبيق", "اخرج من التطبيق", "اقفل التطبيق", "اغلق التطبيق",
-            "سكر التطبيق", "close app", "close the app", "go home", "home") to Cmd.Global("home"),
+        listOf("الشاشه الرئيسيه", "الرئيسيه", "للرئيسيه", "الهوم", "اطلع من التطبيق", "اخرج من التطبيق", "go home", "home") to Cmd.Global("home"),
         listOf("ارجع", "رجوع", "رجعني", "للخلف", "الخلف", "go back", "back") to Cmd.Global("back"),
         listOf("علي الصوت", "ارفع الصوت", "زود الصوت", "volume up", "louder") to Cmd.Volume(true),
         listOf("وطي الصوت", "اخفض الصوت", "نزل الصوت", "قلل الصوت", "volume down", "quieter") to Cmd.Volume(false),
@@ -706,6 +707,11 @@ object Commands {
         // before everything else: the button's own name can be a command ("وين زر رجوع")
         rest(words(text), "وين زر", "وين الزر بتاع", "وريني زر", "وريني وين زر", "وريني وين", "ورني وين", "اشر لي علي", "اشر علي", "where is the button", "point to")
             ?.let { r -> if (r.isNotBlank()) return Cmd.Point(r) }
+        when (normalize(words(text).dropWhile { normalize(it) in FILLERS }.joinToString(" ")).trim().removeSuffix(" دا").removeSuffix(" ده").removeSuffix(" دي").removeSuffix(" هسي")) {
+            "اقفل التطبيق", "قفل التطبيق", "اغلق التطبيق", "سكر التطبيق", "اقفل البرنامج", "قفل البرنامج", "اغلق البرنامج", "close app", "close the app", "close this app" -> return Cmd.CloseApp
+            "التطبيق السابق", "ارجع للتطبيق السابق", "رجعني للتطبيق السابق", "التطبيق القبلو", "ارجع للتطبيق القبلو", "التطبيق الفات", "ارجع للتطبيق الفات",
+            "افتح التطبيق السابق", "افتح التطبيق القبلو", "previous app", "last app" -> return Cmd.LastApp
+        }
         featureOf(text, sure = true)?.let { return it }
         if (Fun.calc(text) != null) return Cmd.Calc(text)
         teachOf(text)?.let { return it }

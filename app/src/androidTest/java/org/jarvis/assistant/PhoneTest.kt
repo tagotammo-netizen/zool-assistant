@@ -239,6 +239,7 @@ class PhoneTest {
         val server = java.net.ServerSocket(0)
         val seen: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
         @Volatile private var out: java.io.OutputStream? = null
+        @Volatile var picture: String? = null
         init {
             kotlin.concurrent.thread(isDaemon = true) {
                 while (true) {
@@ -256,6 +257,7 @@ class PhoneTest {
                             val d = ByteArray(n.toInt()).also { input.readFully(it) }
                             for (i in d.indices) d[i] = (d[i].toInt() xor mask[i % 4].toInt()).toByte()
                             val text = String(d)
+                            if ("image/jpeg" in text) picture = text.substringAfter("\"data\":\"").substringBefore('"')
                             if ("realtimeInput" !in text || "\"text\"" in text) seen.add(text)
                             script(text).forEach { send(it) }
                         }
@@ -272,6 +274,7 @@ class PhoneTest {
         }
         private var id = 0
         fun ask(tool: String, args: String): String { val c = "c${++id}"; send("""{"toolCall":{"functionCalls":[{"id":"$c","name":"$tool","args":$args}]}}"""); return c }
+        fun said(words: String) = send("""{"serverContent":{"outputTranscription":{"text":"$words"}}}""")
         fun heard(words: String) = send("""{"serverContent":{"inputTranscription":{"text":"$words"}}}""")
     }
 
@@ -309,6 +312,79 @@ class PhoneTest {
         JarvisService.testServer = null
         prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").commit()
         healthy("a long conversation")
+    }
+
+    /** A button without any name: it is in the list, its number is on the picture, and it is pressed only after the person's yes. */
+    @Test fun h75_aButtonWithoutAName() {
+        val g = Google { if ("\"setup\"" in it) listOf("""{"setupComplete":{}}""") else emptyList() }
+        JarvisService.testServer = g.server.localPort
+        prefs.edit().putString("gemini_key", "AIzaSyTestTestTestTestTestTestTestTestT").putBoolean("ai_gemini", true).putBoolean("ai_screen", true).commit()
+        val a = open(CaptionsActivity::class.java)
+        var pressed = 0
+        inst.runOnMainSync {
+            val v = View(a).apply { setBackgroundColor(0xFF00AA00.toInt()); setOnClickListener { pressed++ } }
+            a.addContentView(v, android.widget.FrameLayout.LayoutParams(300, 300, android.view.Gravity.CENTER))
+        }
+        SystemClock.sleep(800)
+        say("المحادثة الحية", 500)
+        wait("It did not begin", 20_000) { history().any { it.contains("بدت") } }
+        fun answer(id: String): String { wait("No answer to $id", 20_000) { g.seen.any { "toolResponse" in it && "\"$id\"" in it } }; return g.seen.first { "toolResponse" in it && "\"$id\"" in it } }
+        val list = answer(g.ask("look", "{}"))
+        val n = Regex("(\\d+)\\. \\[button\\] \\(no name").find(list)?.groupValues?.get(1)
+        assertNotNull(list, n)
+        wait("No picture", 5_000) { g.picture != null }
+        val jpg = android.util.Base64.decode(g.picture, 0)
+        val b = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.size)
+        java.io.File(app.getExternalFilesDir(null), "marks.jpg").writeBytes(jpg)
+        sh("cp ${app.getExternalFilesDir(null)}/marks.jpg /sdcard/Download/zol-11-marks.png")
+        val px = IntArray(b.width * b.height); b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        val marked = px.count { (it shr 16 and 255) > 180 && (it shr 8 and 255) < 50 && (it and 255) in 70..150 }
+        assertTrue("numbers on the picture: $marked in ${b.width}x${b.height}", marked > 300)
+        // Zol's own screens always ask first
+        assertTrue("WAITING" in answer(g.ask("act", """{"action":"tap","n":$n,"text":"المربع الأخضر"}""")))
+        assertEquals(0, pressed)
+        assertTrue("no yes yet", "NOT DONE" in answer(g.ask("confirm", "{}")))
+        g.said("أضغط المربع؟"); g.heard("أيوه"); SystemClock.sleep(300)
+        answer(g.ask("confirm", "{}"))
+        assertEquals("pressed once, after the yes", 1, pressed)
+        g.heard("اقفل المحادثة")
+        wait("It did not end", 5_000) { "المحادثة" !in JarvisService.instance!!.running() }
+        JarvisService.testServer = null
+        prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").commit()
+        healthy("nameless")
+    }
+
+    @Test fun h76_volumeKey() {
+        val audio = app.getSystemService(android.media.AudioManager::class.java)
+        val s = JarvisService.instance!!
+        inst.runOnMainSync { s.stopListening(); audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 6, 0) }
+        fun volumes() = listOf(3, 2, 5, 1, 4).map { audio.getStreamVolume(it) }
+        val before = volumes()
+        inst.runOnMainSync { s.volumeKey(true, true) }; SystemClock.sleep(100); inst.runOnMainSync { s.volumeKey(false, true) }
+        SystemClock.sleep(500)
+        assertFalse("a short press is only the volume", s.listening)
+        android.util.Log.i("ZolTest", "volumes $before -> ${volumes()}")
+        val then = volumes()
+        inst.runOnMainSync { s.volumeKey(true, true) }; SystemClock.sleep(900); inst.runOnMainSync { s.volumeKey(false, true) }
+        SystemClock.sleep(600)
+        assertTrue("held: Zol listens", s.listening)
+        assertEquals("held: the volume stays", then, volumes())
+        inst.runOnMainSync { s.stopListening() }
+        healthy("volume key")
+    }
+
+    @Test fun h77_closeAndGoBackToAnApp() {
+        say("افتح الإعدادات", 3_000)
+        val settings = front()
+        assertTrue(settings, settings.contains("settings"))
+        say("الرئيسية", 2_000)
+        say("التطبيق السابق", 3_000)
+        assertEquals("${history()}", settings, front())
+        val said = say("اقفل التطبيق ده", 9_000)
+        android.util.Log.i("ZolTest", "close: $said")
+        assertTrue("$said", said.any { it.contains("قفلت") || it.contains("طلعت من") })
+        assertNotEquals(settings, front())
+        healthy("close")
     }
 
     /** Reading the screen stops at a word, and Zol is ready at once. */

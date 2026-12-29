@@ -164,21 +164,22 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
 
         private fun tool(name: String, about: String, vararg args: Pair<String, String>, need: List<String> = emptyList()) =
             """{"name":"$name","description":${GeminiChat.q(about)},"behavior":"BLOCKING","parameters":{"type":"OBJECT","properties":{""" +
-                args.joinToString(",") { (k, d) -> "\"$k\":{\"type\":\"${if (k == "n") "INTEGER" else "STRING"}\",\"description\":${GeminiChat.q(d)}}" } +
+                args.joinToString(",") { (k, d) -> "\"$k\":{\"type\":\"${if (k in setOf("n", "x", "y")) "INTEGER" else "STRING"}\",\"description\":${GeminiChat.q(d)}}" } +
                 "}" + (if (need.isEmpty()) "" else ",\"required\":" + need.joinToString(",", "[", "]") { "\"$it\"" }) + "}}"
 
         val TOOLS = listOf(
             tool("command", "Do one everyday thing at once with Zol's own command, in Arabic. This is the fastest way: always prefer it to pressing buttons. " +
                 "Forms: افتح <app> | اتصل ب <name> | ارسل رساله ل <name> تقول <text> | ارسل ل<name> واتساب تقول <text> | رد ب<text> | منبه الساعه <h> <m> | " +
                 "موقت <n> دقائق | ذكرني ب<text> الساعه <h> | ولع <device> | طفي <device> | ولع الكشاف | علي الصوت | وطي الصوت | اقرا الاشعارات | البطاريه | كم الساعه | " +
-                "الصلاه الجايه | شغل سوره <name> | التقط صوره | الرئيسيه | ارجع", "text" to "the command", need = listOf("text")),
+                "الصلاه الجايه | شغل سوره <name> | التقط صوره | اقفل التطبيق | التطبيق السابق | الرئيسيه | ارجع", "text" to "the command", need = listOf("text")),
             tool("feature", "Turn one of Zol's own features on or off, or open it. Use it whenever they name a feature or say ميزة. Names: " +
                 Features.ALL.filter { it.command != "ساعدوني" }.joinToString(" | ") { it.title } + " | كل الميزات (opens the list)",
                 "name" to "the feature's name from the list", "state" to "on or off", need = listOf("name", "state")),
-            tool("look", "See the screen now: the app in front, a numbered list of what is on it, and a picture. Call it before you answer anything about the screen; it changes by itself."),
+            tool("look", "See the screen now: the app in front, a numbered list of what is on it, and a picture with the same numbers drawn on it. Call it before you answer anything about the screen; it changes by itself."),
             tool("act", "One step on the screen, using a number from the newest list. Gives back what changed and the new list.",
-                "action" to "tap, type, scroll, back, home, open or wait", "n" to "the element's number, for tap and type",
-                "text" to "the words for type, or the app's name for open", "direction" to "up or down, for scroll", need = listOf("action")),
+                "action" to "tap, type, scroll, back, home, open, wait, or tap_xy for something on the picture that has no number", "n" to "the element's number, for tap and type",
+                "text" to "the words for type; the app's name for open; for tap_xy, or an element with no name: what it is, as you see it on the picture",
+                "x" to "for tap_xy: 0 (left) to 1000 (right)", "y" to "for tap_xy: 0 (top) to 1000 (bottom)", "direction" to "up or down, for scroll", need = listOf("action")),
             tool("point", "Show the person where something is, without pressing it: a ring around it and your words beside it. Always use it when they ask where something is or how to do something (وين، كيف، وريني، علّمني): look, then point, one step at a time.",
                 "n" to "the element's number from the newest list", "text" to "two to six words, such as: اضغط هنا", need = listOf("n", "text")),
             tool("confirm", "After a tool said WAITING and you asked the person: call this as soon as they answered. Zol checks their own words, and does it only after a clear yes."),

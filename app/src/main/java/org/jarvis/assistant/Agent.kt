@@ -48,7 +48,8 @@ object Agent {
     /** Added when a picture of the screen goes with the list (a screen with few readable elements). */
     const val PICTURE = "A screenshot of the screen is attached. If what you need is not in the list, you may also answer " +
         "{\"action\":\"tap_xy\",\"x\":<0-1000>,\"y\":<0-1000>,\"text\":\"<what is there>\"} to press a point of the picture " +
-        "(0,0 is the top left, 1000,1000 the bottom right)."
+        "(0,0 is the top left, 1000,1000 the bottom right). The numbers drawn on the picture are the numbers of the list. " +
+        "To tap an element that has no name, also say what it is, as you see it: {\"action\":\"tap\",\"n\":<number>,\"text\":\"<what it is>\"}."
 
     fun observation(app: String, goal: String, items: List<Item>, done: List<String>, step: Int, note: String = ""): String = buildString {
         appendLine("Goal: $goal")
