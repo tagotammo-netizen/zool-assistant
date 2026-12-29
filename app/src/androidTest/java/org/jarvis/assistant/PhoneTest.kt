@@ -540,7 +540,8 @@ class PhoneTest {
         sh("cmd location set-location-enabled true"); SystemClock.sleep(500)
         say("اقفل تحديد الموقع", 500)
         SystemClock.sleep(9_000); shot("14-place"); android.util.Log.i("ZolTest", "place: ${place()} ${history()}")
-        wait("Location did not go off: ${place()}", 25_000) { place() == "0" && history().any { "قفلت تحديد الموقع" in it } }
+        wait("Location did not go off: ${place()}", 25_000) { place() == "0" && history().any { "قفلت تحديد الموقع" in it || "فتح سؤال" in it } }
+        if (history().any { "فتح سؤال" in it }) say("ارجع", 1_200)                  // Android 16 tells what that means, in a box
         say("شغل تحديد الموقع", 500)
         wait("Location did not come on: ${place()}", 25_000) { history().any { "شغّلت تحديد الموقع" in it } }
         sh("cmd location set-location-enabled true")
