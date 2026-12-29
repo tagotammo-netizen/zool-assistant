@@ -332,7 +332,8 @@ object Commands {
         listOf("الارقام", "ارقام", "show numbers", "numbers") to Cmd.Numbers(true),
         listOf("اخف الزر", "اخفي الزر", "شيل الزر", "hide button", "hide the button") to Cmd.Bubble(false),
         listOf("اظهر الزر", "ورني الزر", "رجع الزر", "show button", "show the button") to Cmd.Bubble(true),
-        listOf("وقف الاستماع", "توقف عن الاستماع", "اوقف الاستماع", "stop listening") to Cmd.StopListening,
+        listOf("وقف الاستماع", "توقف عن الاستماع", "اوقف الاستماع", "stop listening",
+            "وقف الاجتماع", "اوقف الاجتماع", "وقف السماع", "اوقف السماع") to Cmd.StopListening,      // what the ear makes of "الاستماع"
         listOf("كم الساعه", "الساعه كم") to Cmd.Time,
         listOf("اقفل الشاشه", "قفل الشاشه", "اقفل التلفون", "اقفل الهاتف", "اقفل الجوال", "lock screen", "lock the screen") to Cmd.Global("lock"),
         listOf("صور الشاشه", "لقطه شاشه", "سكرين شوت", "screenshot") to Cmd.Global("screenshot"),
@@ -819,12 +820,15 @@ object Commands {
     fun needsEyes(cmds: List<Cmd>, inApp: Boolean, installed: (String) -> Boolean, onScreen: (String) -> Boolean): Boolean = cmds.any { c ->
         when (c) {
             is Cmd.OpenApp -> placed(c.name) || appBefore(c.name) != null || (inApp && !isPronoun(c.name) &&
-                (normalize(c.name).trim() in MEDIA_THING || !installed(c.name)))
+                ((normalize(c.name).trim() in MEDIA_THING && normalize(c.name).trim() !in YOUTUBE) || !installed(c.name)))
             is Cmd.Tap -> toNumber(c.label) == null && (placed(c.label) || (cmds.size == 1 && inApp && !onScreen(c.label)))
             is Cmd.PlayVideo -> placed(c.query) && words(c.query).size <= 2
             else -> false
         }
     }
+
+    /** "اكتب" and nothing after it: what to write is still to be said. */
+    fun isBareWrite(text: String): Boolean = normalize(text).trim() in setOf("اكتب", "اكتب لي", "اكتب لي هنا", "اكتب هنا", "write", "type")
 
     /** May be done in the moments after a command without calling Zol again: what changes the screen, and never a call or a message. */
     fun followable(c: Cmd): Boolean = c is Cmd.Tap || c is Cmd.Scroll || c is Cmd.Type || c is Cmd.Search || c is Cmd.Media || c is Cmd.Seek || c is Cmd.Volume ||

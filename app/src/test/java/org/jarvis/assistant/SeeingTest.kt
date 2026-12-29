@@ -32,4 +32,20 @@ class SeeingTest {
         assertTrue(Agent.parseStep("{\"action\":\"tap\",\"n\":3,\"last\":true}")!!.last); assertFalse(Agent.parseStep("{\"action\":\"tap\",\"n\":3}")!!.last)
         assertTrue(Agent.observation("a", "التاني", emptyList(), emptyList(), 1, "", listOf("The person said: شغل الفيديو الأول")).contains("Just before: The person said: شغل الفيديو الأول"))
     }
+
+    /** His report of the 29th, 22:41: every sentence that went wrong. */
+    @Test fun theReportOfThe29th() {
+        val his: (String) -> Boolean = { Commands.matchApp(it, listOf("YouTube", "WhatsApp", "الكاميرا")) != null }
+        for (s in listOf("افتح اليوتيوب", "افتح يوتيوب", "افتح الواتساب", "افتح الكاميرا")) assertFalse(s, Commands.needsEyes(Commands.parseAll(s), true, his) { false })
+        assertTrue("the video is still looked for", Commands.needsEyes(Commands.parseAll("شغل الفيديو الأول"), true, his) { false })
+        assertEquals(Cmd.Media("pause"), Commands.parse("وقف اليوتيوب"))
+        for (s in listOf("وقف الاجتماع", "وقف الاستماع", "أوقف الاجتماع")) assertEquals(s, Cmd.StopListening, Commands.parse(s))
+        assertEquals("only alone", Cmd.Type("وقف الاجتماع"), Commands.parse("اكتب وقف الاجتماع"))
+        assertTrue(Commands.isBareWrite("اكتب")); assertFalse(Commands.isBareWrite("اكتب سلام"))
+        for (t in listOf("\u200Fجارٍ التحقق من رسائل جديدة.", "جارٍ التحقق من وجود رسائل جديدة", "Checking for new messages")) for (a in listOf("واتساب", "WhatsApp")) assertTrue("$a $t", RepeatFilter.isStatus(a, t))
+        assertFalse("a person who writes the same", RepeatFilter.isStatus("محمد", "جارٍ التحقق من رسائل جديدة"))
+        assertFalse("messages whose text is hidden", RepeatFilter.isStatus("واتساب", "رسالة جديدة"))
+        assertTrue(GeminiChat.explain(GeminiChat.Answer.Fail(GeminiChat.Why.NO_NET, "timeout")).startsWith("النت بطيء"))
+        assertTrue(GeminiChat.explain(GeminiChat.Answer.Fail(GeminiChat.Why.NO_NET, "Unable to resolve host")).startsWith("ما قدرت أوصل"))
+    }
 }

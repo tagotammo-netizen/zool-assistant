@@ -299,7 +299,15 @@ class RepeatFilter(private val times: Int = 3, private val windowMs: Long = 120_
 
     companion object {
         /** Status notifications of chat apps, never a message from a person. */
-        fun isStatus(title: String): Boolean =
-            listOf("صور الدردشة", "رؤوس الدردشة", "Chat heads", "chat heads").any { title.contains(it, ignoreCase = true) }
+        fun isStatus(title: String, text: String = ""): Boolean =
+            listOf("صور الدردشة", "رؤوس الدردشة", "Chat heads", "chat heads").any { title.contains(it, ignoreCase = true) } ||
+                (Commands.normalize(title).filter { it.isLetter() || it == ' ' }.trim().lowercase() in APPS &&
+                    Commands.normalize(text).lowercase().replace('ئ', 'ي').let { t -> WORKING.any { it in t } })
+
+        private val APPS = setOf("واتساب", "واتس اب", "واتساب للاعمال", "واتساب الاعمال", "whatsapp", "whatsapp business", "تيليجرام", "telegram", "messenger", "ماسنجر", "مسنجر")
+
+        /** What the app itself is busy with ("جارٍ التحقق من رسائل جديدة"), only when the app and not a person says it. */
+        private val WORKING = listOf("التحقق من رسايل", "التحقق من الرسايل", "التحقق من وجود رسايل", "checking for new messages", "checking for messages",
+            "النسخ الاحتياطي", "backup in progress", "قد تكون لديك رسايل", "you may have new messages", "جار الاتصال", "connecting")
     }
 }

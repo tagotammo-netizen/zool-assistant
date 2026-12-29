@@ -136,7 +136,7 @@ class GeminiChat(private val base: String = "https://generativelanguage.googleap
             Why.LIMIT -> "المفتاح وصل الحد المجاني. استنى شوية وجرّب تاني"
             Why.BUSY -> "سيرفر Google مزحوم هسي. جرّب بعد دقيقة"
             Why.MODEL_GONE -> "موديلات Gemini البعرفها زول ما بقت متاحة. حدّث زول"
-            Why.NO_NET -> "ما قدرت أوصل لـ Google. راجع النت"
+            Why.NO_NET -> if (f.detail.contains("timeout", true) || f.detail.contains("timed out", true)) "النت بطيء شديد، وGoogle ما ردت في وقتها. جرّب تاني" else "ما قدرت أوصل لـ Google. راجع النت"
             Why.BLOCKED -> "Gemini ما رضى يرد على الطلب ده"
             Why.OTHER -> "Gemini رد بخطأ ما متوقع"
         }

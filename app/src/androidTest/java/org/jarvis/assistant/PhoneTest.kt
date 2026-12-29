@@ -493,6 +493,47 @@ class PhoneTest {
         prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").putBoolean("agent_on", false).commit()
     }
 
+    /** A slow line: an old answer does not come after a new order, and a silence is explained. Then "اكتب" and what to write. */
+    @Test fun h797_aSlowLine() {
+        val server = java.net.ServerSocket(0); var delay = 5_000L; val calls = java.util.concurrent.atomic.AtomicInteger()
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) {
+                val c = try { server.accept() } catch (_: Exception) { break }
+                kotlin.concurrent.thread(isDaemon = true) {
+                    try {
+                        calls.incrementAndGet(); val began = SystemClock.elapsedRealtime(); val input = c.getInputStream(); c.soTimeout = 500
+                        val b = ByteArray(8192)
+                        while (SystemClock.elapsedRealtime() - began < delay) try { if (input.read(b) < 0) break } catch (_: java.net.SocketTimeoutException) {}
+                        val answer = """{"candidates":[{"content":{"parts":[{"text":"{\\"reply\\":\\"كلام قديم\\"}"}]},"finishReason":"STOP"}]}""".toByteArray()
+                        c.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(answer); flush() }
+                    } catch (_: Exception) {} finally { c.close() }
+                }
+            }
+        }
+        JarvisService.testServer = server.localPort; JarvisService.testChat = server.localPort
+        prefs.edit().putString("gemini_key", "AIzaSyTestTestTestTestTestTestTestTestT").putBoolean("ai_gemini", true).putBoolean("ai_screen", true).commit()
+        say("احكي لي عن تاريخ سواكن زمان", 500)
+        wait("In time it is said", 10_000) { history().any { "كلام قديم" in it } }
+        say("احكي لي عن تاريخ سواكن زمان", 1_500)
+        inst.runOnMainSync { JarvisService.instance!!.handleText("الساعة كم") }
+        wait("The old answer was not dropped", 10_000) { history().any { "رد متأخر" in it } }
+        assertTrue("${history()}", history().none { "كلام قديم" in it } && history().any { "الساعة" in it && "زول:" in it })
+        delay = 60_000
+        say("احكي لي عن تاريخ سواكن زمان", 500)
+        wait("The silence was not explained", 14_500) { history().any { "النت بطيء" in it } }
+        assertTrue("it went to Google each time", calls.get() >= 3)
+        server.close(); JarvisService.testServer = null; JarvisService.testChat = null
+        prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").commit()
+
+        val main = open(MainActivity::class.java); val field = main.findViewById<android.widget.EditText>(R.id.input)
+        inst.runOnMainSync { field.setText(""); field.requestFocus() }
+        SystemClock.sleep(800)
+        assertTrue("${say("اكتب", 300)}", history().any { "أكتب شنو" in it })
+        inst.runOnMainSync { JarvisService.instance!!.processResults(listOf("سلام عليكم كيف حالكم")) }
+        wait("It was not written: ${history()}", 5_000) { "سلام عليكم" in field.text.toString() }
+        healthy("a slow line")
+    }
+
     /** The look: pictures for the eye of whoever builds it. */
     @Test fun h798_theLook() {
         open(MainActivity::class.java)

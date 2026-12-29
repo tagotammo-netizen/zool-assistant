@@ -93,6 +93,7 @@ class JarvisService : AccessibilityService() {
 
     companion object {
         var instance: JarvisService? = null
+        private const val ANSWER_MS = 12_000L                    // longer than this is not an answer to a spoken question
         private const val MARK = 0xFFD5006D.toInt()              // the numbers on the picture: a colour few apps use
         /** For the tests on a phone: a stand-in for Google on this port of the phone itself. */
         internal var testServer: Int? = null
@@ -1200,6 +1201,7 @@ class JarvisService : AccessibilityService() {
     }
 
     private fun askMemory(question: String): String {
+        val mine = orders
         val now = System.currentTimeMillis()
         val found = LifeLog.search(life(), question, now)
         if (found.isEmpty()) return t("ما لقيت رسايل بالشكل ده في آخر شهر.", "I found no such messages in the last month.")
@@ -1209,7 +1211,7 @@ class JarvisService : AccessibilityService() {
             val answer = cloudChat("You answer the user's question only from these messages they received (newest first). " +
                 "Answer in one or two short sentences in Sudanese Arabic; say who said it and when. If the messages do not answer it, say so.\n\n$lines",
                 question, 250)?.substringAfterLast("</think>")?.trim()
-            main.post { respond(answer?.takeIf { it.isNotBlank() } ?: found.take(3).joinToString(". ") { LifeLog.format(it, now) }) }
+            main.post { if (mine != orders) return@post; respond(answer?.takeIf { it.isNotBlank() } ?: found.take(3).joinToString(". ") { LifeLog.format(it, now) }) }
         }.start()
         return t("لحظة، بفتش في الرسايل.", "Looking through your messages.")
     }
@@ -3079,6 +3081,7 @@ class JarvisService : AccessibilityService() {
         safely { sendBroadcast(Intent(ACTION_CLOSE_SCREENS).setPackage(packageName)) }   // the captions screen and the like
         stopButtonQuietUntil = SystemClock.elapsedRealtime() + 5_000
         hideStopButton()
+        orders++
         val stuck = running()
         if (stuck.isNotEmpty()) log("ما قدرت أوقف: " + stuck.joinToString("، ") + ".")
         return if (was.isEmpty()) t("ما في حاجة شغالة.", "Nothing was running.")
@@ -3976,6 +3979,7 @@ class JarvisService : AccessibilityService() {
     }
 
     private fun askScreen(question: String): String {
+        val mine = orders
         screenConsent()?.let { return it }
         val screen = screenText()
         if (screen.isBlank()) return t("لا يوجد نص في الشاشة.", "There is no text on screen.")
@@ -3983,7 +3987,7 @@ class JarvisService : AccessibilityService() {
             "in the same language and dialect as the question. If the answer is not on the screen, say so."
         Thread {
             val answer = cloudChat(system, "SCREEN:\n$screen\n\nQUESTION: $question", 250)?.substringAfterLast("</think>")?.trim()
-            main.post { respond(if (answer.isNullOrBlank()) t("لم أستطع الحصول على إجابة.", "I could not get an answer.") else answer) }
+            main.post { if (mine != orders) return@post; respond(if (answer.isNullOrBlank()) t("لم أستطع الحصول على إجابة.", "I could not get an answer.") else answer) }
         }.start()
         return t("لحظة.", "One moment.")
     }
@@ -4755,7 +4759,7 @@ class JarvisService : AccessibilityService() {
     }
 
     /** What to do with what was heard (the recogniser's guesses, best first). Used by every listening engine. */
-    private fun processResults(list: List<String>) {
+    internal fun processResults(list: List<String>) {
         if (talk != null) return                              // heard just before the conversation began
         if (heldAt != 0L && !bargeHeard(list)) return
         if (ring != null && ringHeard(list)) return
@@ -4819,6 +4823,15 @@ class JarvisService : AccessibilityService() {
                 log("سمعت: $heard"); halfSaid = verb; awakeUntil = SystemClock.elapsedRealtime() + 8_000
                 beep(1); resume(100); return
             }
+            if (writeAsked && wasAwake && !waiting && heard.isNotBlank() && list.none { Commands.isEmergency(it) } &&
+                (command == null || Commands.parse(command) == null)) {
+                writeAsked = false; awakeUntil = 0L; orders++
+                log("سمعت: $heard")
+                val words = command?.takeIf { it.isNotBlank() } ?: heard
+                if (Commands.yesNo(words) == false) respond(t("ألغيت.", "Cancelled."))
+                else { beep(2); respond(try { execute(Cmd.Type(words)) } catch (e: Exception) { t("ما قدرت أكتب هنا.", "I could not type here.") }) }
+                return
+            }
             val half = halfSaid.takeIf { wasAwake }.orEmpty()
             halfSaid = ""
             if (half.isNotEmpty() && heard.isNotBlank()) {
@@ -4879,6 +4892,8 @@ class JarvisService : AccessibilityService() {
         if (agentActive() && text.isNotBlank() && !(agentAsking && Commands.yesNo(text) != null)) agentEnd()
         if (text.isNotBlank() && checkSecret(text)) return
         val byItself = following
+        if (text.isNotBlank()) orders++                    // an answer still on its way belongs to the sentence before
+        writeAsked = false
         if (text.isNotBlank() && secretPending == null) noteBefore("The person said: $text")
         if (text.isNotBlank() && readControl(text)) return
         main.removeCallbacks(readAdvance)
@@ -4903,6 +4918,7 @@ class JarvisService : AccessibilityService() {
                 respond(t("نعم، تفضل.", "Yes? I'm listening."))
                 return
             }
+            if (talk == null && Commands.isBareWrite(text)) { askWhatToWrite(); return }
             val commands = Commands.parseAll(text)
             if (commands.size == 1 && Habits.worth(commands[0]) && !fromHabit) noteHabit(text)
             // while learning, spoken commands are steps too
@@ -5971,6 +5987,20 @@ class JarvisService : AccessibilityService() {
     }
 
     /** Nothing understood the sentence: ask "تقصد؟", then the local model, then give up politely. */
+    /** Grows with every order: an answer that comes for an older number is dropped. */
+    private var orders = 0
+    private var writeAsked = false
+
+    /** "يا زول اكتب": the next words are written, without calling Zol again. */
+    private fun askWhatToWrite() {
+        val field = pc?.connected == true || rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != null
+        if (!field) { respond(t("اضغط على خانة الكتابة أولاً.", "Select a text field first.")); return }
+        val question = t("أكتب شنو؟", "What should I write?")
+        respond(question)
+        writeAsked = true
+        awakeUntil = SystemClock.elapsedRealtime() + 15_000 + sayingTime(question)
+    }
+
     private fun fallback(text: String) {
         rememberUnknown(text)
         val guess = Commands.suggest(text)
@@ -5987,10 +6017,21 @@ class JarvisService : AccessibilityService() {
     /** Ask the smart server to interpret the sentence; if it cannot be reached, fall back to the offline understanding. */
     private fun askAi(text: String) {
         log("أفكر...")
+        val mine = orders
+        // a slow line: say so, instead of a silence and an answer nobody waits for any more
+        val slow = Runnable {
+            if (mine != orders) return@Runnable
+            orders++
+            rememberUnknown(text); beep(3)
+            respond(t("النت بطيء، وما جاني رد. الأوامر العادية شغالة، زي: افتح يوتيوب.", "The internet is slow and no answer came. Ordinary commands still work."))
+        }
+        main.postDelayed(slow, ANSWER_MS)
         val system = aiPrompt()
         Thread {
             val raw = cloudChat(system, text, json = true)
             main.post {
+                main.removeCallbacks(slow)
+                if (mine != orders) { log("(رد متأخر، تركتو: $text)"); return@post }
                 if (raw == null && !online()) { respond(t("النت قاطع هسي، والسؤال ده محتاج نت.", "There is no internet right now.")); return@post }
                 if (raw == null) {
                     // "I did not understand" would be untrue when the server is what failed

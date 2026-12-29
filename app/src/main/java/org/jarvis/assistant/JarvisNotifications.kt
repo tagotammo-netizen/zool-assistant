@@ -54,7 +54,7 @@ class JarvisNotifications : NotificationListenerService() {
         if (line == lastText && now - lastAt < 4_000) return          // the same message updated again
         lastText = line; lastAt = now
 
-        if (RepeatFilter.isStatus(title) || !repeats.allow(sbn.packageName + "/" + title, now)) return
+        if (RepeatFilter.isStatus(title, text) || !repeats.allow(sbn.packageName + "/" + title, now)) return
         val who = title.ifEmpty { "رسالة" }
         service.noteNotification("$who: $line")
         if (!Fun.isVoiceNote(line)) service.noteLife(sbn.packageName, who, text.take(600), sbn.postTime)
