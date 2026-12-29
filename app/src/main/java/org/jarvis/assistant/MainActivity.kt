@@ -1041,7 +1041,7 @@ class MainActivity : AppCompatActivity() {
         hint.text = when {
             service == null -> "فعّل زول من البطاقة بالأسفل"
             awake -> "قل الأمر الآن، لا تحتاج لقول ${Commands.wakeWord}"
-            on -> "قل «${Commands.wakeWord}» وانتظر «نعم» ثم قل الأمر، أو قلهما معاً"
+            on -> "قول «يا ${Commands.wakeWord}»، وبعدها الأمر"
             else -> "اضغط الميكروفون للبدء"
         }
         statusChip.text = when {
@@ -1075,7 +1075,7 @@ class MainActivity : AppCompatActivity() {
             val why = s.hearing()
             if (s.awake && why == null) status.text = "نعم؟ تفضل بالأمر" else status.text = why ?: "أستمع إليك"
             val n = s.loudness()
-            statusChip.text = if (why == null) "صوتك: " + "▮".repeat(n) + "▯".repeat(5 - n) else "لحظة"
+            statusChip.text = if (why == null) "●".repeat(n) + "○".repeat(5 - n) else "لحظة"
             ui.postDelayed(this, 500)
         }
     }
