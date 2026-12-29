@@ -504,7 +504,7 @@ class PhoneTest {
                         calls.incrementAndGet(); val began = SystemClock.elapsedRealtime(); val input = c.getInputStream(); c.soTimeout = 500
                         val b = ByteArray(8192)
                         while (SystemClock.elapsedRealtime() - began < delay) try { if (input.read(b) < 0) break } catch (_: java.net.SocketTimeoutException) {}
-                        val answer = """{"candidates":[{"content":{"parts":[{"text":"{\\"reply\\":\\"كلام قديم\\"}"}]},"finishReason":"STOP"}]}""".toByteArray()
+                        val answer = """{"candidates":[{"content":{"parts":[{"text":"{\"reply\":\"كلام قديم\"}"}]},"finishReason":"STOP"}]}""".toByteArray()
                         c.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(answer); flush() }
                     } catch (_: Exception) {} finally { c.close() }
                 }
