@@ -536,6 +536,14 @@ class PhoneTest {
 
     /** Straight to the place: a settings page and its switch, the text in a field, down to a word, removing an app, closing all. */
     @Test fun h7975_straightThere() {
+        val seen = StringBuilder()
+        for (page in Direct.Page.entries) {
+            inst.runOnMainSync { JarvisService.instance!!.handleText("افتح إعدادات " + page.names[0]) }; SystemClock.sleep(2_600)
+            var root = ""; inst.runOnMainSync { root = JarvisService.instance!!.windows.filter { it.type == 1 }.joinToString { w -> "${w.root?.packageName}" } }
+            val other = ui.windows.filter { it.type == 1 }.joinToString { w -> "${w.root?.packageName}" }
+            seen.append("${page.name}: zol=$root ui=$other act=${sh("dumpsys activity activities").lines().firstOrNull { "topResumedActivity" in it }?.substringAfter("u0 ")?.substringBefore(" t")}; ")
+        }
+        fail("PAGES $seen")
         fun wifi() = sh("settings get global wifi_on").trim()
         val before = wifi()
         val first = if (before == "0") "شغل" else "اقفل"; val back = if (before == "0") "اقفل" else "شغل"
