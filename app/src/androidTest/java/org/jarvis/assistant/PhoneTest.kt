@@ -539,9 +539,10 @@ class PhoneTest {
         fun place() = sh("settings get secure location_mode").trim()
         sh("cmd location set-location-enabled true"); SystemClock.sleep(500)
         say("اقفل تحديد الموقع", 500)
+        SystemClock.sleep(9_000); shot("14-place"); android.util.Log.i("ZolTest", "place: ${place()} ${history()}")
         wait("Location did not go off: ${place()}", 25_000) { place() == "0" && history().any { "قفلت تحديد الموقع" in it } }
         say("شغل تحديد الموقع", 500)
-        wait("Location did not come on: ${place()}", 25_000) { history().any { "شغّلت تحديد الموقع" in it || "ضغطت المفتاح" in it } }
+        wait("Location did not come on: ${place()}", 25_000) { history().any { "شغّلت تحديد الموقع" in it } }
         sh("cmd location set-location-enabled true")
         assertTrue("asked first: ${say("شغل وضع الطيران")}", history().any { "نعم أو لا" in it }); say("لا")
         // Android hides this page from Zol: then he must say so, and not "done"

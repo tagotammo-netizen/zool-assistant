@@ -7142,9 +7142,20 @@ class JarvisService : AccessibilityService() {
                 sw.isChecked == on -> respond(if (on) t("${page.spoken} شغال أصلاً.", "${page.spoken} is already on.") else t("${page.spoken} مقفول أصلاً.", "${page.spoken} is already off."))
                 else -> {
                     press(sw)
-                    main.postDelayed({
-                        if (run == farRun) respond(if (switchThere()?.isChecked == on) "$word ${page.spoken}." else t("ضغطت المفتاح، عاين لو اتغير.", "I pressed the switch; please look whether it changed."))
-                    }, 1_800)
+                    fun check(again: Boolean) { main.postDelayed({
+                        if (run != farRun) return@postDelayed
+                        val now = switchThere()
+                        when {
+                            now?.isChecked == on -> respond("$word ${page.spoken}.")
+                            now == null -> respond(t("ضغطت المفتاح، والتلفون فتح سؤال أو صفحة تانية. قول: اقرا الشاشة.", "I pressed it, and the phone shows a question. Say: read the screen."))
+                            again -> {                        // the row took the press and did nothing: touch the switch itself, once
+                                val r = Rect().also { now.getBoundsInScreen(it) }
+                                tapAt(r.exactCenterX(), r.exactCenterY()); check(false)
+                            }
+                            else -> respond(t("ضغطت المفتاح لكنو ما اتغير. جرّبو بيدك.", "I pressed the switch but it did not change. Please try it yourself."))
+                        }
+                    }, 1_800) }
+                    check(true)
                 }
             }
         }
