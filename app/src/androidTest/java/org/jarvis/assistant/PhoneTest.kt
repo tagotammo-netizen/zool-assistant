@@ -287,7 +287,7 @@ class PhoneTest {
         open(FeaturesActivity::class.java); SystemClock.sleep(800)
         say("المحادثة الحية", 500)
         wait("It did not begin", 20_000) { history().any { it.contains("بدت") } }
-        fun answer(id: String): String { wait("No answer to $id", 20_000) { g.seen.any { "toolResponse" in it && "\"$id\"" in it } }; return g.seen.first { "toolResponse" in it && "\"$id\"" in it } }
+        fun answer(id: String): String { wait("No answer to $id", 20_000) { g.seen.toList().any { "toolResponse" in it && "\"$id\"" in it } }; return g.seen.toList().first { "toolResponse" in it && "\"$id\"" in it } }
         for (c in listOf("كم الساعه", "البطاريه", "الرئيسيه", "كم الساعه", "ارجع", "البطاريه", "الصلاه الجايه")) {
             val r = answer(g.ask("command", """{"text":"$c"}""")); assertTrue("$c: $r", "This was done" in r)
         }
@@ -328,7 +328,7 @@ class PhoneTest {
         SystemClock.sleep(800)
         say("المحادثة الحية", 500)
         wait("It did not begin", 20_000) { history().any { it.contains("بدت") } }
-        fun answer(id: String): String { wait("No answer to $id", 20_000) { g.seen.any { "toolResponse" in it && "\"$id\"" in it } }; return g.seen.first { "toolResponse" in it && "\"$id\"" in it } }
+        fun answer(id: String): String { wait("No answer to $id", 20_000) { g.seen.toList().any { "toolResponse" in it && "\"$id\"" in it } }; return g.seen.toList().first { "toolResponse" in it && "\"$id\"" in it } }
         val list = answer(g.ask("look", "{}"))
         val n = Regex("(\\d+)\\. \\[button\\] \\(no name").find(list)?.groupValues?.get(1)
         assertNotNull(list, n)
@@ -431,7 +431,7 @@ class PhoneTest {
         open(FeaturesActivity::class.java); SystemClock.sleep(800)
         say("المحادثة الحية", 500)
         wait("It did not begin", 20_000) { history().any { it.contains("بدت") } }
-        fun answer(id: String): String { wait("No answer to $id", 24_000) { g.seen.any { "toolResponse" in it && "\"$id\"" in it } }; return g.seen.first { "toolResponse" in it && "\"$id\"" in it } }
+        fun answer(id: String): String { wait("No answer to $id", 24_000) { g.seen.toList().any { "toolResponse" in it && "\"$id\"" in it } }; return g.seen.toList().first { "toolResponse" in it && "\"$id\"" in it } }
         val end = answer(g.ask("act", """{"action":"scroll","direction":"bottom"}"""))
         assertTrue(end, "it ends here" in end)
         val n = Regex("(\\d+)\\. \\[button\\] الإعداد والصيانة").find(end)?.groupValues?.get(1)
@@ -540,7 +540,13 @@ class PhoneTest {
         val before = wifi()
         val first = if (before == "0") "شغل" else "اقفل"; val back = if (before == "0") "اقفل" else "شغل"
         say("$first الواي فاي", 500)
-        wait("Wi-Fi did not change", 20_000) { wifi() != before && history().any { "الواي فاي" in it && "زول:" in it } }
+        SystemClock.sleep(6_000)
+        val tree = StringBuilder(); inst.runOnMainSync {
+            fun walk(n: android.view.accessibility.AccessibilityNodeInfo?, d: Int) { if (n == null || d > 25) return
+                if (n.isCheckable || !n.text.isNullOrEmpty()) tree.append("$d ${n.className?.toString()?.substringAfterLast('.')} '${n.text ?: ""}' '${n.contentDescription ?: ""}' chk=${n.isCheckable} on=${n.isChecked} vis=${n.isVisibleToUser}; ")
+                for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
+            walk(JarvisService.instance!!.rootInActiveWindow, 0) }
+        wait("Wi-Fi did not change, wifi=${wifi()} $tree", 20_000) { wifi() != before && history().any { "الواي فاي" in it && "زول:" in it } }
         android.util.Log.i("ZolTest", "wifi: ${history()}")
         say("$back الواي فاي", 500)
         wait("Wi-Fi did not come back", 20_000) { (wifi() == "0") == (before == "0") && history().any { "الواي فاي" in it && "زول:" in it } }

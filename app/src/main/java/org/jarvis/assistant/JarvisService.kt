@@ -7132,10 +7132,11 @@ class JarvisService : AccessibilityService() {
             }
             return named ?: all.singleOrNull()
         }
-        main.postDelayed({ whenSettled {
+        fun look(tries: Int): Unit = whenSettled {
             if (run != farRun) return@whenSettled
             val sw = switchThere()
             when {
+                sw == null && tries < 6 -> main.postDelayed({ look(tries + 1) }, 700)          // a slow phone is still opening the page
                 sw == null -> respond(t("فتحت ليك ${page.spoken}، لكن ما عرفت المفتاح. قول: الأرقام.", "I opened ${page.spoken} but could not find the switch. Say: numbers."))
                 sw.isChecked == on -> respond(if (on) t("${page.spoken} شغال أصلاً.", "${page.spoken} is already on.") else t("${page.spoken} مقفول أصلاً.", "${page.spoken} is already off."))
                 else -> {
@@ -7145,7 +7146,8 @@ class JarvisService : AccessibilityService() {
                     }, 1_800)
                 }
             }
-        } }, 700)
+        }
+        main.postDelayed({ look(0) }, 700)
         return ""
     }
 
