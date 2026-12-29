@@ -80,8 +80,21 @@ class LiveTalkTest {
         val s = GeminiChat.Json.parse(LiveTalk.setup("m", "قل \"نعم\"\nوبس", "h")) as Map<*, *>
         val setup = s["setup"] as Map<*, *>
         val tools = ((setup["tools"] as List<*>)[0] as Map<*, *>)["functionDeclarations"] as List<*>
-        assertEquals(listOf("command", "look", "act", "point", "end_talk"), tools.map { (it as Map<*, *>)["name"] })
+        assertEquals(listOf("command", "look", "act", "point", "confirm", "end_talk"), tools.map { (it as Map<*, *>)["name"] })
         assertTrue(tools.all { (it as Map<*, *>)["behavior"] == "BLOCKING" })
+    }
+
+    /** Sending depends on this: only a clear yes is a yes. */
+    @Test fun onlyAClearYesIsAYes() {
+        for (y in listOf("نعم", "أيوه أرسلها", "تمام يا زول", "Yes.", "ايوا طوالي")) assertEquals(y, true, LiveTalk.answerIn(y))
+        for (n in listOf("لا", "لا ما ترسلها", "لا تمام كدا بس ما ترسل", "استنى", "no wait")) assertEquals(n, false, LiveTalk.answerIn(n))
+        for (u in listOf("", "ما ترسلها", "الساعة كم", "ما عارف", "قول ليهو نعم أنا جاي بكرة الصباح مع أخوي إن شاء الله")) assertNull(u, LiveTalk.answerIn(u))
+    }
+
+    @Test fun pointingToAButton() {
+        assertEquals(Cmd.Point("الارسال"), Commands.parse("وين زر الارسال"))
+        assertEquals(Cmd.Point("رجوع"), Commands.parse("وريني زر رجوع"))
+        assertTrue(Commands.parse("وين القبلة") !is Cmd.Point)
     }
 
     @Test fun goodbyeAndHowToStart() {

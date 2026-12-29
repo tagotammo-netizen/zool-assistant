@@ -1534,10 +1534,11 @@ class MainActivity : AppCompatActivity() {
         val service = JarvisService.instance ?: run { toast("فعّل خدمة زول أولاً"); return }
         val warm = LiveReader.VOICES
         val phone = service.arabicVoices()
-        val labels = (warm.map { "✨ ${it.first} • ${it.second}" } + "صوت التلفون الافتراضي (بدون نت)" + phone.map { "التلفون: " + it.second }).toTypedArray()
-        AlertDialog.Builder(this).setTitle("اختار صوت زول").setItems(labels) { _, i ->
+        val labels = (listOf("⭐ نفس صوت المحادثة الحية") + warm.map { "✨ ${it.first} • ${it.second}" } + "صوت التلفون الافتراضي (بدون نت)" + phone.map { "التلفون: " + it.second }).toTypedArray()
+        AlertDialog.Builder(this).setTitle("اختار صوت زول").setItems(labels) { _, picked ->
+            val i = picked - 1                               // -1: the conversation's own
             if (i < warm.size) {
-                prefs.edit().putBoolean("warm_voice", true).putString("warm_voice_name", warm[i].first).apply()
+                prefs.edit().putBoolean("warm_voice", true).putString("warm_voice_name", warm.getOrNull(i)?.first).apply()
                 if (geminiKeyMissing() || !prefs.getBoolean("ai_gemini", false)) {
                     toast("الصوت ده محتاج مفتاح Gemini، وتعليم على «جاوب أسئلتي ونفّذ المهام»")
                     askGeminiKey()
@@ -1557,7 +1558,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderVoice() {
         val chosen = prefs.getString("tts_voice", null)
         findViewById<TextView>(R.id.voiceName).text = when {
-            JarvisService.instance?.warmVoiceOn() == true -> "صوت المحادثة الحية: ${prefs.getString("warm_voice_name", null) ?: LiveReader.DEFAULT_VOICE}. " +
+            JarvisService.instance?.warmVoiceOn() == true -> "صوت المحادثة الحية${prefs.getString("warm_voice_name", null)?.let { ": $it" }.orEmpty()}. " +
                 "الردود المتكررة محفوظة وبتشتغل بدون نت. غيرها بدون نت بصوت التلفون. الكلام البيقولو زول بيترسل لـ Google عشان يتنطق."
             chosen == null -> "الصوت الافتراضي لمحرك النطق"
             else -> "الصوت: $chosen"

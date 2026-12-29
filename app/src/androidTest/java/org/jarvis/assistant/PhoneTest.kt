@@ -221,6 +221,23 @@ class PhoneTest {
         say("الرئيسية", 1_000)
     }
 
+    /** The arrow must be seen, not only drawn: its yellow is looked for in a picture of the screen. */
+    @Test fun h6_theArrowIsSeen() {
+        open(FeaturesActivity::class.java); SystemClock.sleep(1_000)
+        fun yellow(): Int {
+            val b = ui.takeScreenshot().copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+            val px = IntArray(b.width * b.height); b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+            return px.count { val r = it shr 16 and 255; val g = it shr 8 and 255; val bl = it and 255; r > 240 && g in 180..205 && bl < 40 }
+        }
+        val before = yellow()
+        val said = say("وين زر رجوع", 1_300)
+        val after = yellow()
+        assertTrue("$said; yellow before $before, after $after", after > before + 1_500)
+        shot("9-arrow")
+        SystemClock.sleep(9_000)
+        assertTrue("it goes away", yellow() < before + 500)
+    }
+
     @Test fun i_keyBoxAndOtherScreensOpen() {
         val a = open(MainActivity::class.java)
         inst.runOnMainSync { a.findViewById<View>(R.id.btnGeminiKey).performClick() }

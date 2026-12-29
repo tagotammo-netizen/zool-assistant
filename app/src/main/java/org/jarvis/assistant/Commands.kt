@@ -73,6 +73,7 @@ sealed class Cmd {
     data class Pc(val what: String, val text: String = "") : Cmd()   // the phone as a computer's mouse and keyboard
     data class Eyes(val on: Boolean) : Cmd()                 // winks drive the switch scanning
     object StopAll : Cmd()                                   // every feature that is running stops
+    data class Point(val label: String) : Cmd()              // show where a button is, without pressing it
     data class Split(val first: String, val second: String) : Cmd()   // two apps on one screen
     data class Talk(val on: Boolean) : Cmd()                 // a live conversation with Gemini
     data class VoicePrint(val what: String) : Cmd()          // learn, on, off: only the person's voice gives commands
@@ -614,6 +615,9 @@ object Commands {
 
     fun parse(text: String): Cmd? {
         if (isEmergency(text)) return Cmd.Emergency
+        // before everything else: the button's own name can be a command ("وين زر رجوع")
+        rest(words(text), "وين زر", "وين الزر بتاع", "وريني زر", "وريني وين زر", "وريني وين", "ورني وين", "اشر لي علي", "اشر علي", "where is the button", "point to")
+            ?.let { r -> if (r.isNotBlank()) return Cmd.Point(r) }
         if (Fun.calc(text) != null) return Cmd.Calc(text)
         teachOf(text)?.let { return it }
         sudaneseSpecial(text)?.let { return it }

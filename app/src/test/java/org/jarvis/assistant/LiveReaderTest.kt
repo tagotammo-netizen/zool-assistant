@@ -7,7 +7,7 @@ class LiveReaderTest {
     private val ready = """{"setupComplete":{}}"""
     private fun voice(words: String) = listOf("""{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AAAAAAAA"}}]}}}""",
         """{"serverContent":{"outputTranscription":{"text":"$words"}}}""", """{"serverContent":{"turnComplete":true}}""")
-    private fun reader(f: GeminiEarTest.Fake) = LiveReader("127.0.0.1", f.server.localPort, tls = false)
+    private fun reader(f: GeminiEarTest.Fake) = LiveReader({ true }, "127.0.0.1", f.server.localPort, tls = false)
 
     @Test fun readsManySentencesOnOneConnection() {
         val f = GeminiEarTest.Fake { _, m -> if (m.contains("\"setup\"")) listOf(ready) else voice("نعم، تفضل.") }
@@ -21,6 +21,15 @@ class LiveReaderTest {
     @Test fun theNextModelWhenOneIsFull() {
         val f = GeminiEarTest.Fake { _, m -> if (m.contains(LiveReader.MODELS[0])) listOf("CLOSEquota exceeded") else if (m.contains("\"setup\"")) listOf(ready) else voice("تمام") }
         assertEquals("تمام", reader(f).read("k", "Kore", "تمام").words)
+    }
+
+    @Test fun theSameVoiceAsTheConversationUnlessItsDailySessionsAreSpent() {
+        val f = GeminiEarTest.Fake { _, m -> if (m.contains("\"setup\"")) listOf(ready) else voice("تمام") }
+        assertTrue(reader(f).read("k", null, "تمام").sameVoice)
+        assertFalse("no voice named: the usual one", f.seen[0].contains("speechConfig")); assertTrue(f.seen[0].contains(LiveTalk.MODELS[0]))
+        val g = GeminiEarTest.Fake { _, m -> if (m.contains("\"setup\"")) listOf(ready) else voice("تمام") }
+        assertFalse(LiveReader({ false }, "127.0.0.1", g.server.localPort, false).read("k", null, "تمام").sameVoice)
+        assertTrue(g.seen.last { it.contains("\"setup\"") }.contains(LiveReader.MODELS[1]))
     }
 
     @Test fun aConnectionThatDiedIsOpenedAgain() {

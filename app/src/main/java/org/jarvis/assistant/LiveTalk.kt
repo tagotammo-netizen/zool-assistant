@@ -150,8 +150,9 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
             tool("act", "One step on the screen, using a number from the newest list. Gives back what changed and the new list.",
                 "action" to "tap, type, scroll, back, home, open or wait", "n" to "the element's number, for tap and type",
                 "text" to "the words for type, or the app's name for open", "direction" to "up or down, for scroll", need = listOf("action")),
-            tool("point", "Show the person where something is, without pressing it: a ring around it and your words beside it. Use it when they ask where or how, and teach one step at a time.",
+            tool("point", "Show the person where something is, without pressing it: a ring around it and your words beside it. Always use it when they ask where something is or how to do something (وين، كيف، وريني، علّمني): look, then point, one step at a time.",
                 "n" to "the element's number from the newest list", "text" to "two to six words, such as: اضغط هنا", need = listOf("n", "text")),
+            tool("confirm", "After a tool said WAITING and you asked the person: call this as soon as they answered. Zol checks their own words, and does it only after a clear yes."),
             tool("end_talk", "The person wants to finish the conversation. Say a short goodbye first."),
         )
 
@@ -161,6 +162,22 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
                 """"realtimeInputConfig":{"automaticActivityDetection":{"silenceDurationMs":700,"prefixPaddingMs":300}},""" +
                 """"inputAudioTranscription":{},"outputAudioTranscription":{},"contextWindowCompression":{"slidingWindow":{}},""" +
                 """"sessionResumption":{${if (handle == null) "" else "\"handle\":" + GeminiChat.q(handle)}}}}"""
+
+        private val NO = setOf("لا", "لالا", "الغي", "الغيها", "الغاء", "بلاش", "استني", "اصبر", "وقف", "خلاص", "no", "cancel", "stop", "wait", "dont", "not")
+        private val YES = setOf("نعم", "ايوه", "ايوا", "اي", "ايي", "اها", "تمام", "اكيد", "موافق", "ارسل", "ارسلها", "رسل", "رسلها", "اعملها", "اضغط", "طوالي",
+            "yes", "yeah", "yep", "ok", "okay", "sure")
+
+        /** The person's answer to a question, from their own words. Null when it is not a clear yes or no: then nothing is done. */
+        fun answerIn(said: String): Boolean? {
+            val w = Commands.normalize(said).split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+            return when {
+                w.isEmpty() || w.size > 8 -> null
+                w.any { it in NO } -> false
+                w.any { it == "ما" || it.startsWith("مات") } -> null      // "ما ترسلها", "ما عارف"
+                w.any { it in YES } -> true
+                else -> null
+            }
+        }
 
         /** Words that end the conversation by themselves, whatever the model makes of them. */
         fun isGoodbye(said: String): Boolean = Commands.normalize(said).replace(Regex("[^\\p{L} ]"), "").trim().removePrefix("يا ").removePrefix("زول ").trim() in
