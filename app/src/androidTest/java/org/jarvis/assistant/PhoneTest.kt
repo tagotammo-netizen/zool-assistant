@@ -539,7 +539,13 @@ class PhoneTest {
         fun air() = sh("settings get global airplane_mode_on").trim()
         try {
             assertTrue("asked first: ${say("شغل وضع الطيران")}", history().any { "نعم أو لا" in it } && air() != "1")
-            say("نعم", 500); wait("Not on", 25_000) { air() == "1" && history().any { "شغّلت وضع الطيران" in it } }
+            say("نعم", 3_500)
+            val tree = StringBuilder(); inst.runOnMainSync {
+                fun walk(n: android.view.accessibility.AccessibilityNodeInfo?, d: Int) { if (n == null || d > 25) return
+                    if (n.isCheckable || n.isClickable || !n.text.isNullOrEmpty()) tree.append("$d ${n.className?.toString()?.substringAfterLast('.')} '${n.text ?: ""}' '${n.contentDescription ?: ""}' c=${n.isCheckable}${n.isChecked} k=${n.isClickable} v=${n.isVisibleToUser}; ")
+                    for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
+                walk(JarvisService.instance!!.rootInActiveWindow, 0) }
+            wait("Not on $tree", 25_000) { air() == "1" && history().any { "شغّلت وضع الطيران" in it } }
             say("اقفل وضع الطيران", 500); wait("Not off", 25_000) { air() == "0" && history().any { "قفلت وضع الطيران" in it } }
         } finally { sh("cmd connectivity airplane-mode disable") }
         // Android hides this page from Zol: then he must say so, and not "done"
