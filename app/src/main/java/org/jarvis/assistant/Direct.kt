@@ -11,9 +11,9 @@ object Direct {
 
     /** A page of the phone's settings. [strong]: known without the word "إعدادات". [toggle]: the page has one switch Zol may press. */
     enum class Page(val action: String, val spoken: String, val strong: Boolean, val toggle: Boolean, vararg val names: String) {
-        WIFI("android.settings.WIFI_SETTINGS", "الواي فاي", true, true, "واي فاي", "وايفاي", "واي فاى", "الوايرلس", "wifi", "wi fi"),
+        WIFI("android.settings.WIFI_SETTINGS", "الواي فاي", true, true, "واي فاي", "وايفاي", "واي فاى", "الوايرلس", "wlan", "wifi", "wi fi"),
         BLUETOOTH("android.settings.BLUETOOTH_SETTINGS", "البلوتوث", true, true, "بلوتوث", "بلوتوس", "بلوتوز", "bluetooth"),
-        AIRPLANE("android.settings.AIRPLANE_MODE_SETTINGS", "وضع الطيران", true, true, "وضع الطيران", "نمط الطيران", "وضع الطائره", "airplane mode"),
+        AIRPLANE("android.settings.AIRPLANE_MODE_SETTINGS", "وضع الطيران", true, true, "وضع الطيران", "نمط الطيران", "وضع الطائره", "airplane mode", "aeroplane mode", "flight mode"),
         DND("android.settings.ZEN_MODE_SETTINGS", "عدم الإزعاج", true, false, "عدم الازعاج", "وضع عدم الازعاج", "ممنوع الازعاج", "do not disturb"),
         DATA("android.settings.DATA_USAGE_SETTINGS", "بيانات الشبكة", true, false, "بيانات", "بيانات الشبكه", "بيانات الهاتف", "بيانات التلفون", "بيانات الجوال", "استهلاك البيانات", "mobile data"),
         LOCATION("android.settings.LOCATION_SOURCE_SETTINGS", "الموقع", false, false, "موقع", "تحديد الموقع", "gps", "جي بي اس", "location"),

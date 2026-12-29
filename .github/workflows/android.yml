@@ -145,9 +145,6 @@ jobs:
       - name: Screen 12-home-listening
         if: ${{ !cancelled() && matrix.api == 36 }}
         run: python3 .github/shot.py 12-home-listening
-      - name: Screen 14-wifi
-        if: ${{ !cancelled() && matrix.api == 36 }}
-        run: python3 .github/shot.py 14-wifi
       - name: Screen 13-board
         if: ${{ !cancelled() && matrix.api == 36 }}
         run: python3 .github/shot.py 13-board

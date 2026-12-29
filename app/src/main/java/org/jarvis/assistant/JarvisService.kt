@@ -7118,7 +7118,7 @@ class JarvisService : AccessibilityService() {
         fun switchThere(): AccessibilityNodeInfo? {
             val names = page.names.map { Commands.normalize(it) } + Commands.normalize(page.spoken)
             val all = screenNodes(800).filter { it.isCheckable && it.isVisibleToUser }
-            val named = all.firstOrNull { node ->
+            return all.firstOrNull { node ->                    // never "the only switch there is": it could be another thing's
                 var n: AccessibilityNodeInfo? = node; var up = 0; var hit = false
                 while (n != null && up < 3 && !hit) {
                     val row = n
@@ -7130,13 +7130,14 @@ class JarvisService : AccessibilityService() {
                 }
                 hit
             }
-            return named ?: all.singleOrNull()
         }
         fun look(tries: Int): Unit = whenSettled {
             if (run != farRun) return@whenSettled
             val sw = switchThere()
             when {
                 sw == null && tries < 6 -> main.postDelayed({ look(tries + 1) }, 700)          // a slow phone is still opening the page
+                sw == null && pageHidden() -> respond(t("فتحت ليك صفحة ${page.spoken}، لكن أندرويد بيخفي محتواها مني. اضغط المفتاح بيدك، أو قول: الإعدادات السريعة.",
+                    "I opened the page of ${page.spoken}, but Android hides what is on it from me. Press the switch yourself, or say: quick settings."))
                 sw == null -> respond(t("فتحت ليك ${page.spoken}، لكن ما عرفت المفتاح. قول: الأرقام.", "I opened ${page.spoken} but could not find the switch. Say: numbers."))
                 sw.isChecked == on -> respond(if (on) t("${page.spoken} شغال أصلاً.", "${page.spoken} is already on.") else t("${page.spoken} مقفول أصلاً.", "${page.spoken} is already off."))
                 else -> {
@@ -7150,6 +7151,9 @@ class JarvisService : AccessibilityService() {
         main.postDelayed({ look(0) }, 700)
         return ""
     }
+
+    /** Android keeps a few pages (Wi-Fi, the safety centre) from services like this one: the window is there and its content is not. */
+    private fun pageHidden() = try { windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }.let { it != null && it.root == null } } catch (_: Exception) { false }
 
     private fun countCheckable(n: AccessibilityNodeInfo, room: Int = 40): Int {
         var c = if (n.isCheckable) 1 else 0

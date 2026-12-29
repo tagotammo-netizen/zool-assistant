@@ -536,31 +536,16 @@ class PhoneTest {
 
     /** Straight to the place: a settings page and its switch, the text in a field, down to a word, removing an app, closing all. */
     @Test fun h7975_straightThere() {
-        val seen = StringBuilder()
-        for (page in Direct.Page.entries) {
-            inst.runOnMainSync { JarvisService.instance!!.handleText("افتح إعدادات " + page.names[0]) }; SystemClock.sleep(2_600)
-            var root = ""; inst.runOnMainSync { root = JarvisService.instance!!.windows.filter { it.type == 1 }.joinToString { w -> "${w.root?.packageName}" } }
-            val other = ui.windows.filter { it.type == 1 }.joinToString { w -> "${w.root?.packageName}" }
-            seen.append("${page.name}: zol=$root ui=$other act=${sh("dumpsys activity activities").lines().firstOrNull { "topResumedActivity" in it }?.substringAfter("u0 ")?.substringBefore(" t")}; ")
-        }
-        fail("PAGES $seen")
-        fun wifi() = sh("settings get global wifi_on").trim()
-        val before = wifi()
-        val first = if (before == "0") "شغل" else "اقفل"; val back = if (before == "0") "اقفل" else "شغل"
-        say("$first الواي فاي", 500)
-        SystemClock.sleep(6_000)
-        val tree = StringBuilder(); inst.runOnMainSync {
-            fun walk(n: android.view.accessibility.AccessibilityNodeInfo?, d: Int) { if (n == null || d > 25) return
-                if (n.isCheckable || !n.text.isNullOrEmpty()) tree.append("$d ${n.className?.toString()?.substringAfterLast('.')} '${n.text ?: ""}' '${n.contentDescription ?: ""}' chk=${n.isCheckable} on=${n.isChecked} vis=${n.isVisibleToUser}; ")
-                for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
-            walk(JarvisService.instance!!.rootInActiveWindow, 0)
-            JarvisService.instance!!.windows.forEach { w -> tree.append("| window ${w.type} active=${w.isActive} ${w.root?.packageName} kids=${w.root?.childCount}") } }
-        tree.append("| front=${front()} | ").append(sh("dumpsys activity activities").lines().filter { "Resumed" in it }.joinToString())
-        shot("14-wifi")
-        wait("Wi-Fi did not change, wifi=${wifi()} $tree", 20_000) { wifi() != before && history().any { "الواي فاي" in it && "زول:" in it } }
-        android.util.Log.i("ZolTest", "wifi: ${history()}")
-        say("$back الواي فاي", 500)
-        wait("Wi-Fi did not come back", 20_000) { (wifi() == "0") == (before == "0") && history().any { "الواي فاي" in it && "زول:" in it } }
+        fun air() = sh("settings get global airplane_mode_on").trim()
+        try {
+            assertTrue("asked first: ${say("شغل وضع الطيران")}", history().any { "نعم أو لا" in it } && air() != "1")
+            say("نعم", 500); wait("Not on", 25_000) { air() == "1" && history().any { "شغّلت وضع الطيران" in it } }
+            say("اقفل وضع الطيران", 500); wait("Not off", 25_000) { air() == "0" && history().any { "قفلت وضع الطيران" in it } }
+        } finally { sh("cmd connectivity airplane-mode disable") }
+        // Android hides this page from Zol: then he must say so, and not "done"
+        say("اقفل الواي فاي", 500)
+        wait("Nothing about Wi-Fi", 30_000) { history().any { "بيخفي" in it || "قفلت الواي فاي" in it || "مقفول أصلاً" in it } }
+        android.util.Log.i("ZolTest", "wifi: ${history()}"); sh("svc wifi enable")
         say("افتح إعدادات البلوتوث", 1_500); assertTrue(front(), "settings" in front())
         say("الرئيسية", 1_200)
 
