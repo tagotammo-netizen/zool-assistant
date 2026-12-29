@@ -16,7 +16,7 @@ object Direct {
         AIRPLANE("android.settings.AIRPLANE_MODE_SETTINGS", "وضع الطيران", true, true, "وضع الطيران", "نمط الطيران", "وضع الطائره", "airplane mode", "aeroplane mode", "flight mode"),
         DND("android.settings.ZEN_MODE_SETTINGS", "عدم الإزعاج", true, false, "عدم الازعاج", "وضع عدم الازعاج", "ممنوع الازعاج", "do not disturb"),
         DATA("android.settings.DATA_USAGE_SETTINGS", "بيانات الشبكة", true, false, "بيانات", "بيانات الشبكه", "بيانات الهاتف", "بيانات التلفون", "بيانات الجوال", "استهلاك البيانات", "mobile data"),
-        LOCATION("android.settings.LOCATION_SOURCE_SETTINGS", "الموقع", false, false, "موقع", "تحديد الموقع", "gps", "جي بي اس", "location"),
+        LOCATION("android.settings.LOCATION_SOURCE_SETTINGS", "تحديد الموقع", true, true, "موقع", "تحديد الموقع", "gps", "جي بي اس", "استخدام الموقع", "location"),
         DISPLAY("android.settings.DISPLAY_SETTINGS", "الشاشة", false, false, "شاشه", "عرض", "اضاءه", "سطوع", "display"),
         SOUND("android.settings.SOUND_SETTINGS", "الصوت", false, false, "صوت", "رنه", "رنين", "اصوات", "sound"),
         BATTERY("android.intent.action.POWER_USAGE_SUMMARY", "البطارية", false, false, "بطاريه", "شحن", "battery"),
@@ -78,7 +78,7 @@ object Direct {
         if (settings) r = r.drop(1).dropWhile { it in setOf("بتاع", "بتاعت", "حق", "حقت", "في") }
         if (r.isEmpty()) return null
         val name = r.joinToString(" ").removePrefix("ال").replace(" ال", " ")
-        val page = Page.entries.firstOrNull { p -> (settings || p.strong) && p.names.any { it.removePrefix("ال").replace(" ال", " ") == name } } ?: return null
+        val page = Page.entries.firstOrNull { p -> (settings || (p.strong && name != "موقع" && name != "location")) && p.names.any { it.removePrefix("ال").replace(" ال", " ") == name } } ?: return null
         return Cmd.Page(page, if (settings) null else on)
     }
 

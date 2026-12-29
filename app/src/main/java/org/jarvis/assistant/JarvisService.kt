@@ -7103,7 +7103,8 @@ class JarvisService : AccessibilityService() {
             else t("ما قدرت أفتحها.", "I could not open it.")
     }
 
-    /** Opens the page and, for the few with one plain switch, sets it there: Android lets no app do that by itself. */
+    /** Opens the page and, for the few with one plain switch, sets it there: Android lets no app do that by itself. It hides the switches of Wi-Fi
+     *  and airplane mode from services such as this one; then the page is opened and the person is told, and no way around it is looked for. */
     private fun settingsPage(page: Direct.Page, on: Boolean?): String {
         if (page == Direct.Page.AIRPLANE && on == true)
             return ask(t("وضع الطيران بيقطع الاتصال والنت، وممكن ما أسمعك بعدو. أشغّلو؟ نعم أو لا.", "Airplane mode cuts calls and internet, and I may not hear you after. Turn it on? Yes or no.")) { setOnPage(page, true) }
@@ -7136,9 +7137,8 @@ class JarvisService : AccessibilityService() {
             val sw = switchThere()
             when {
                 sw == null && tries < 6 -> main.postDelayed({ look(tries + 1) }, 700)          // a slow phone is still opening the page
-                sw == null && pageHidden() -> respond(t("فتحت ليك صفحة ${page.spoken}، لكن أندرويد بيخفي محتواها مني. اضغط المفتاح بيدك، أو قول: الإعدادات السريعة.",
-                    "I opened the page of ${page.spoken}, but Android hides what is on it from me. Press the switch yourself, or say: quick settings."))
-                sw == null -> respond(t("فتحت ليك ${page.spoken}، لكن ما عرفت المفتاح. قول: الأرقام.", "I opened ${page.spoken} but could not find the switch. Say: numbers."))
+                sw == null -> respond(t("فتحت ليك صفحة ${page.spoken}، لكن المفتاح ما ظاهر لي. أندرويد بيخفي بعض المفاتيح من التطبيقات. اضغطو بيدك.",
+                    "I opened the page of ${page.spoken}, but its switch is not visible to me: Android hides some of them from apps. Please press it yourself."))
                 sw.isChecked == on -> respond(if (on) t("${page.spoken} شغال أصلاً.", "${page.spoken} is already on.") else t("${page.spoken} مقفول أصلاً.", "${page.spoken} is already off."))
                 else -> {
                     press(sw)
@@ -7151,9 +7151,6 @@ class JarvisService : AccessibilityService() {
         main.postDelayed({ look(0) }, 700)
         return ""
     }
-
-    /** Android keeps a few pages (Wi-Fi, the safety centre) from services like this one: the window is there and its content is not. */
-    private fun pageHidden() = try { windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }.let { it != null && it.root == null } } catch (_: Exception) { false }
 
     private fun countCheckable(n: AccessibilityNodeInfo, room: Int = 40): Int {
         var c = if (n.isCheckable) 1 else 0

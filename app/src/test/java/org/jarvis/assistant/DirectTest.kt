@@ -14,6 +14,7 @@ class DirectTest {
         assertEquals(Direct.Page.BLUETOOTH to false, page("طفي البلوتوث")); assertEquals(Direct.Page.AIRPLANE to true, page("شغل وضع الطيران"))
         assertEquals(Direct.Page.BATTERY to null, page("افتح إعدادات البطارية")); assertEquals(Direct.Page.SOUND to null, page("إعدادات الصوت")); assertEquals(Direct.Page.NOTIFS to null, page("افتح إعدادات الإشعارات"))
         assertEquals(Direct.Page.DND to true, page("شغل عدم الإزعاج")); assertEquals(Direct.Page.KEYBOARD to null, page("افتح إعدادات لوحة المفاتيح"))
+        assertEquals(Direct.Page.LOCATION to true, page("شغل تحديد الموقع")); assertFalse(p("افتح الموقع") is Cmd.Page)
         assertEquals(Cmd.OpenApp("الإعدادات"), p("افتح الإعدادات"))
         for (s in listOf("البطارية", "الإشعارات", "علي الصوت", "افتح الكاميرا", "افتح واتساب", "ولع المروحة", "طفي المروحة")) assertFalse(s, p(s) is Cmd.Page)
         Commands.homeDevices = setOf("واي فاي"); assertFalse("his own device of that name", p("اقفل الواي فاي") is Cmd.Page); Commands.homeDevices = emptySet()

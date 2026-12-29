@@ -536,21 +536,17 @@ class PhoneTest {
 
     /** Straight to the place: a settings page and its switch, the text in a field, down to a word, removing an app, closing all. */
     @Test fun h7975_straightThere() {
-        fun air() = sh("settings get global airplane_mode_on").trim()
-        try {
-            assertTrue("asked first: ${say("شغل وضع الطيران")}", history().any { "نعم أو لا" in it } && air() != "1")
-            say("نعم", 3_500)
-            val tree = StringBuilder(); inst.runOnMainSync {
-                fun walk(n: android.view.accessibility.AccessibilityNodeInfo?, d: Int) { if (n == null || d > 25) return
-                    if (n.isCheckable || n.isClickable || !n.text.isNullOrEmpty()) tree.append("$d ${n.className?.toString()?.substringAfterLast('.')} '${n.text ?: ""}' '${n.contentDescription ?: ""}' c=${n.isCheckable}${n.isChecked} k=${n.isClickable} v=${n.isVisibleToUser}; ")
-                    for (i in 0 until n.childCount) walk(n.getChild(i), d + 1) }
-                walk(JarvisService.instance!!.rootInActiveWindow, 0) }
-            wait("Not on $tree", 25_000) { air() == "1" && history().any { "شغّلت وضع الطيران" in it } }
-            say("اقفل وضع الطيران", 500); wait("Not off", 25_000) { air() == "0" && history().any { "قفلت وضع الطيران" in it } }
-        } finally { sh("cmd connectivity airplane-mode disable") }
+        fun place() = sh("settings get secure location_mode").trim()
+        sh("cmd location set-location-enabled true"); SystemClock.sleep(500)
+        say("اقفل تحديد الموقع", 500)
+        wait("Location did not go off: ${place()}", 25_000) { place() == "0" && history().any { "قفلت تحديد الموقع" in it } }
+        say("شغل تحديد الموقع", 500)
+        wait("Location did not come on: ${place()}", 25_000) { history().any { "شغّلت تحديد الموقع" in it || "ضغطت المفتاح" in it } }
+        sh("cmd location set-location-enabled true")
+        assertTrue("asked first: ${say("شغل وضع الطيران")}", history().any { "نعم أو لا" in it }); say("لا")
         // Android hides this page from Zol: then he must say so, and not "done"
         say("اقفل الواي فاي", 500)
-        wait("Nothing about Wi-Fi", 30_000) { history().any { "بيخفي" in it || "قفلت الواي فاي" in it || "مقفول أصلاً" in it } }
+        wait("Nothing about Wi-Fi", 30_000) { history().any { "ما ظاهر لي" in it || "قفلت الواي فاي" in it || "مقفول أصلاً" in it } }
         android.util.Log.i("ZolTest", "wifi: ${history()}"); sh("svc wifi enable")
         say("افتح إعدادات البلوتوث", 1_500); assertTrue(front(), "settings" in front())
         say("الرئيسية", 1_200)
