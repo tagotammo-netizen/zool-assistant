@@ -13,15 +13,16 @@ class TrainingTest {
     }
 
     @Test fun ownWordsAreLearnedAndKnownOnesAreNot() {
-        assertEquals(Training.Verdict.LEARN, Training.judge(listOf("جيب الواتس"), "افتح الواتساب"))
+        assertEquals(Training.Verdict.LEARN, Training.judge(listOf("اديني ضو"), "ولع الكشاف"))
+        assertEquals(Training.Verdict.KNOWN, Training.judge(listOf("جيب الواتس"), "افتح الواتساب"))
         assertEquals(Training.Verdict.KNOWN, Training.judge(listOf("ارجع"), "ارجع"))
         assertEquals("a talk in the room", Training.Verdict.UNCLEAR,
             Training.judge(listOf("قال ليهو امبارح الناس كلهم مشوا السوق بدري"), "ارجع"))
     }
 
     @Test fun brokenLessonsAreTakenOutAndGoodOnesStay() {
-        val (kept, out) = Training.clean("افتح الإعدادات=كم الساعه\nجيب الواتس=افتح الواتساب\nانزل=انزل")
-        assertEquals("جيب الواتس=افتح الواتساب\nانزل=انزل", kept)
+        val (kept, out) = Training.clean("افتح الإعدادات=كم الساعه\nجيب الواتس=افتح الواتساب\nانزل=انزل\nاديني ضو=ولع الكشاف")
+        assertEquals("جيب الواتس=افتح الواتساب\nانزل=انزل\nاديني ضو=ولع الكشاف", kept)
         assertEquals(listOf("افتح الإعدادات"), out)
     }
 
