@@ -6,6 +6,7 @@ adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.
 adb logcat -c
 adb shell am instrument -w org.jarvis.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee phone-out/result.txt
 adb logcat -d > phone-out/logcat.txt
+adb logcat -b events -d > phone-out/events.txt
 for f in $(adb shell 'ls /sdcard/Download/zol-*.png' | tr -d '\r'); do adb pull "$f" phone-out/ > /dev/null; done
 # what failed goes on the build's page as notes, so it can be read without downloading anything
 python3 - <<'PY'
@@ -30,6 +31,11 @@ python3 - <<'PY'
 l = open('phone-out/fronts.txt').read().splitlines()
 i = max([n for n, x in enumerate(l) if 'com.android.settings' in x and 'START' in x] or [len(l)])
 print('::notice title=fronts::' + '%0A'.join(x.replace('%', '%25') for x in l[max(0, i - 14):i + 6]))
+import re
+e = [x for x in open('phone-out/events.txt', errors='replace') if re.search(r'wm_(finish|resume|pause|set_resumed|on_resume|on_paused|task_to|task_moved|focused|relaunch|destroy)|am_(anr|kill|crash|proc_died)|input_focus', x)]
+j = max([n for n, x in enumerate(e) if 'com.android.settings/.Settings' in x or 'homepage.SettingsHomepage' in x] or [len(e)])
+k = min([n for n, x in enumerate(e) if n > j - 40 and 'com.android.settings/.Settings' in x] or [j])
+print('::notice title=events::' + '%0A'.join(x.strip()[6:210].replace('%', '%25') for x in e[max(0, k - 3):j + 14][:34]))
 print('::notice title=stalls::' + '%0A'.join([x for x in l if 'ANR in' in x or 'has died' in x][:8]))
 PY
 grep -A12 -E 'FATAL EXCEPTION|ANR in org.jarvis' phone-out/logcat.txt | head -60
