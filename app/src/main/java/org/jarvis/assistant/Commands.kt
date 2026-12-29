@@ -118,6 +118,18 @@ sealed class Cmd {
     data class Mute(val on: Boolean) : Cmd()
     object Emergency : Cmd()
     object StopListening : Cmd()
+    /** A page of the phone's settings; [on]: and turn it on or off there. */
+    data class Page(val page: Direct.Page, val on: Boolean? = null) : Cmd()
+    /** A place on the map: the way there, or ([near]) what is around. [maybeApp]: said like an app's name, so an app of that name wins. */
+    data class Map(val place: String, val near: Boolean, val maybeApp: Boolean = false) : Cmd()
+    data class Store(val name: String) : Cmd()
+    data class AppPage(val name: String, val remove: Boolean) : Cmd()
+    data class Edit(val what: String) : Cmd()                // copy, cut, paste, all, undo
+    data class FindDown(val label: String) : Cmd()
+    data class WorldTime(val city: String) : Cmd()
+    data class Measure(val amount: Double, val from: String, val to: String) : Cmd()
+    object Storage : Cmd()
+    object CloseAll : Cmd()
 }
 
 /** The assistant's name. Package and class names keep the old "jarvis" so existing installs update in place. */
@@ -832,7 +844,7 @@ object Commands {
 
     /** May be done in the moments after a command without calling Zol again: what changes the screen, and never a call or a message. */
     fun followable(c: Cmd): Boolean = c is Cmd.Tap || c is Cmd.Scroll || c is Cmd.Type || c is Cmd.Search || c is Cmd.Media || c is Cmd.Seek || c is Cmd.Volume ||
-        c is Cmd.PlayVideo || c is Cmd.OpenApp || c === Cmd.SkipAd || c === Cmd.LastApp || c === Cmd.CloseApp || c === Cmd.Hush || c === Cmd.ReadScreen ||
+        c is Cmd.PlayVideo || c is Cmd.OpenApp || c is Cmd.FindDown || c is Cmd.Edit || c === Cmd.SkipAd || c === Cmd.LastApp || c === Cmd.CloseApp || c === Cmd.Hush || c === Cmd.ReadScreen ||
         (c is Cmd.Global && c.what in setOf("back", "home", "recents"))
 
     private val MEDIA_THING = setOf("الفيديو", "فيديو", "الاغنيه", "الغنيه", "الموسيقي", "الغنا", "المقطع", "اليوتيوب")
@@ -868,6 +880,8 @@ object Commands {
             "التطبيق السابق", "ارجع للتطبيق السابق", "رجعني للتطبيق السابق", "التطبيق القبلو", "ارجع للتطبيق القبلو", "التطبيق الفات", "ارجع للتطبيق الفات",
             "افتح التطبيق السابق", "افتح التطبيق القبلو", "previous app", "last app" -> return Cmd.LastApp
         }
+        Direct.of(text) { name -> appCandidates(name).any { it in APP_ALIASES.values || APP_ALIASES.containsKey(it) } }
+            ?.takeIf { it !is Cmd.Page || deviceOf(it.page.names[0]) == null }?.let { return it }
         mediaOf(text)?.let { return it }
         farOf(text)?.let { return it }
         featureOf(text, sure = true)?.let { return it }

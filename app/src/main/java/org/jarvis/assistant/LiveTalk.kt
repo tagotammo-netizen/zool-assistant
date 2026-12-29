@@ -171,7 +171,8 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
             tool("command", "Do one everyday thing at once with Zol's own command, in Arabic. This is the fastest way: always prefer it to pressing buttons. " +
                 "Forms: افتح <app> | اتصل ب <name> | ارسل رساله ل <name> تقول <text> | ارسل ل<name> واتساب تقول <text> | رد ب<text> | منبه الساعه <h> <m> | " +
                 "موقت <n> دقائق | ذكرني ب<text> الساعه <h> | ولع <device> | طفي <device> | ولع الكشاف | علي الصوت | وطي الصوت | اقرا الاشعارات | البطاريه | كم الساعه | " +
-                "الصلاه الجايه | شغل سوره <name> | التقط صوره | اقفل التطبيق | التطبيق السابق | الرئيسيه | ارجع", "text" to "the command", need = listOf("text")),
+                "الصلاه الجايه | شغل سوره <name> | التقط صوره | اقفل التطبيق | التطبيق السابق | الرئيسيه | ارجع | افتح اعدادات <الواي فاي, البلوتوث, الصوت...> | شغل الواي فاي | اقفل البلوتوث | وديني ل<place> | وين اقرب <what> | " +
+                "نزل تطبيق <name> | احذف تطبيق <name> | انسخ | الصق | حدد الكل | تراجع | انزل لحد ما تلقي <words> | الساعه كم في <city> | <n> ميل كم كيلو | المساحه كم | اقفل كل التطبيقات", "text" to "the command", need = listOf("text")),
             tool("feature", "Turn one of Zol's own features on or off, or open it. Use it whenever they name a feature or say ميزة. Names: " +
                 Features.ALL.filter { it.command != "ساعدوني" }.joinToString(" | ") { it.title } + " | كل الميزات (opens the list)",
                 "name" to "the feature's name from the list", "state" to "on or off", need = listOf("name", "state")),

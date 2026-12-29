@@ -127,7 +127,9 @@ class JarvisService : AccessibilityService() {
             ارجع | الرئيسيه | الاشعارات | انزل | اطلع | الارقام | علي الصوت | وطي الصوت | ولع <device> | طفي <device> |
             ولع الكشاف | طفي الكشاف | اقرا الشاشه | منبه الساعه <hour> <minute> | موقت <n> دقائق | اقفل الشاشه |
             ذكرني ب<text> الساعه <hour> | ارسل ل<name> واتساب تقول <text> | رد ب<text> | الشبكه | اقرا المقال | ايقاف مؤقت |
-            الاغنيه التاليه | التقط صوره | افتح محادثه <name> | اجب | ارفض | اقرا الاشعارات | شغل مشهد <name>
+            الاغنيه التاليه | التقط صوره | افتح محادثه <name> | اجب | ارفض | اقرا الاشعارات | شغل مشهد <name> |
+            افتح اعدادات <الواي فاي, البلوتوث, الصوت...> | وديني ل<place> | وين اقرب <what> | نزل تطبيق <name> | انسخ | الصق | حدد الكل |
+            انزل لحد ما تلقي <words on the page> | الساعه كم في <city> | اقفل كل التطبيقات
             Two commands can be joined with the word ثم.
             If it is about something on the screen or inside the app in front ("the first video", "this one", "like it"), put it in "agent" too, even for one press.
             If the request needs SEVERAL steps inside apps (for example: find something, fill a form, reply to the last message),
@@ -3865,6 +3867,7 @@ class JarvisService : AccessibilityService() {
 
     private fun deleteWord(): String {
         val (field, old) = fieldText() ?: return t("اضغط على خانة الكتابة أولاً.", "Select a text field first.")
+        keepForUndo(field)
         val trimmed = old.trimEnd()
         val cut = maxOf(trimmed.lastIndexOf(' '), trimmed.lastIndexOf('\n'))
         return if (setFieldText(field, if (cut < 0) "" else trimmed.substring(0, cut))) t("حاضر.", "Done.") else t("لم أستطع التعديل.", "I could not edit.")
@@ -3874,6 +3877,7 @@ class JarvisService : AccessibilityService() {
         val (field, old) = fieldText() ?: return t("اضغط على خانة الكتابة أولاً.", "Select a text field first.")
         val at = old.indexOf(from, ignoreCase = true)
         if (at < 0) return t("لم أجد \"$from\" في النص.", "I cannot find \"$from\" in the text.")
+        keepForUndo(field)
         return if (setFieldText(field, old.replaceRange(at, at + from.length, to))) t("غيّرت.", "Changed.") else t("لم أستطع التعديل.", "I could not edit.")
     }
 
@@ -4098,7 +4102,7 @@ class JarvisService : AccessibilityService() {
         agentOn = false
         agentPaused = false
         agentAsking = false
-        agentQuick = false; agentMaybe = false; agentLast = false
+        agentQuick = false; agentMaybe = false; agentLast = false; agentAfter = ""
         agentGoal = ""                                   // done: the stop button must not keep showing it
         agentNodes = emptyList()
         main.removeCallbacks(agentRunnable)
@@ -4114,7 +4118,16 @@ class JarvisService : AccessibilityService() {
     }
 
     /** The task is finished: steps that can be repeated without the model are offered as a routine that needs no internet. */
+    private var agentAfter = ""
+
     private fun agentFinished(message: String) {
+        val after = agentAfter
+        if (after.isNotEmpty()) {
+            agentEnd()
+            if (message.isNotBlank()) log("${Brand.NAME}: $message")
+            handleText(after)
+            return
+        }
         if (agentQuick) {
             val nothing = agentMaybe && agentDone.isEmpty()
             agentEnd()
@@ -4888,6 +4901,10 @@ class JarvisService : AccessibilityService() {
             else { trainHeard(listOf(text)); return }
         }
         if (text.isNotBlank() && agentWord(text)) return
+        Direct.next(text)?.let { later ->                 // "بعد داك افتح الكاميرا" while a task runs: it waits its turn
+            if (agentActive() && !agentAsking) { agentAfter = later; log("بعد المهمة: $later"); respond(t("حاضر، بعد ما أخلص.", "OK, when I am done.")); return }
+            handleText(later); return
+        }
         // the person said something else: they take over (the answer to the agent's question is handled below)
         if (agentActive() && text.isNotBlank() && !(agentAsking && Commands.yesNo(text) != null)) agentEnd()
         if (text.isNotBlank() && checkSecret(text)) return
@@ -6355,6 +6372,8 @@ class JarvisService : AccessibilityService() {
                     "home" -> GLOBAL_ACTION_HOME
                     "recents" -> GLOBAL_ACTION_RECENTS
                     "notifications" -> GLOBAL_ACTION_NOTIFICATIONS
+                    "quick" -> GLOBAL_ACTION_QUICK_SETTINGS
+                    "apps" -> if (Build.VERSION.SDK_INT >= 31) GLOBAL_ACTION_ACCESSIBILITY_ALL_APPS else -1
                     "lock" -> if (Build.VERSION.SDK_INT >= 28) GLOBAL_ACTION_LOCK_SCREEN else -1
                     "screenshot" -> if (Build.VERSION.SDK_INT >= 28) GLOBAL_ACTION_TAKE_SCREENSHOT else -1
                     else -> -1
@@ -6430,6 +6449,25 @@ class JarvisService : AccessibilityService() {
                 else { val r = Rect().also { node.getBoundsInScreen(it) }; showPointer(r.exactCenterX(), r.exactCenterY()); press(node); t("حاضر.", "Done.") }
             }
             Cmd.CloseApp -> closeApp()
+            Cmd.CloseAll -> closeAll()
+            is Cmd.Page -> settingsPage(c.page, c.on)
+            is Cmd.Map -> showPlace(c)
+            is Cmd.Store -> go(Intent(Intent.ACTION_VIEW, Uri.parse("market://search?c=apps&q=" + Uri.encode(c.name))), Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?c=apps&q=" + Uri.encode(c.name))))
+                .let { if (it) t("ده المتجر على ${c.name}. لو دايرو قول: اضغط على تثبيت.", "The store, at ${c.name}. To get it say: tap install.") else t("ما لقيت متجر في التلفون.", "There is no app store.") }
+            is Cmd.AppPage -> appPage(c.name, c.remove)
+            is Cmd.Edit -> editText(c.what)
+            is Cmd.FindDown -> { findDown(c.label); "" }
+            is Cmd.WorldTime -> Direct.zone(c.city)?.let { zone ->
+                val there = java.time.ZonedDateTime.now(zone); val days = there.toLocalDate().compareTo(java.time.LocalDate.now())
+                val at = clockText(there.hour, there.minute)
+                t("الساعة في ${c.city} $at" + (if (days > 0) "، بكرة" else if (days < 0) "، أمس" else "") + ".", "In ${c.city} it is $at.")
+            } ?: t("ما عارف توقيت ${c.city}. جرّب اسم الدولة أو العاصمة.", "I do not know the time in ${c.city}. Try the country.")
+            is Cmd.Measure -> t("${Direct.tidy(c.amount)} ${c.from} يساوي ${Direct.tidy(Direct.measure(c))} ${c.to}.", "${Direct.tidy(c.amount)} ${c.from} = ${Direct.tidy(Direct.measure(c))} ${c.to}")
+            Cmd.Storage -> try {
+                val s = android.os.StatFs(android.os.Environment.getDataDirectory().path)
+                val free = s.availableBytes / 1e9; val all = s.totalBytes / 1e9
+                t("فاضل ${Math.round(free)} جيجا من ${Math.round(all)}.", "${Math.round(free)} of ${Math.round(all)} GB free.") + if (free < 2) t(" المساحة قربت تكمل.", " It is nearly full.") else ""
+            } catch (_: Exception) { t("ما قدرت أعرف المساحة.", "I could not read the storage.") }
             Cmd.LastApp -> lastAppAgain()
             is Cmd.Feature -> {
                 val real = Commands.featureCmd(c)
@@ -6797,6 +6835,7 @@ class JarvisService : AccessibilityService() {
         val field = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: return t("اضغط على خانة الكتابة أولاً.", "Select a text field first.")
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") }
+        keepForUndo(field)
         return if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) t("مسحت.", "Cleared.")
         else t("لم أستطع المسح هنا.", "I could not clear this.")
     }
@@ -6974,6 +7013,7 @@ class JarvisService : AccessibilityService() {
         val field = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             ?: return t("اضغط على خانة الكتابة أولاً.", "Select a text field first.")
         val old = realText(field)
+        keepForUndo(field)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
                 if (old.isEmpty()) text else "$old $text")
@@ -7041,6 +7081,154 @@ class JarvisService : AccessibilityService() {
     }
 
     /** Android lets no app close another: the person's own way is used, the card in "recent apps". Only the card with this app's name. */
+    /** Open the first of these that the phone can. */
+    private fun go(vararg ways: Intent): Boolean = ways.any { try { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true } catch (_: Exception) { false } }
+
+    private fun showPlace(c: Cmd.Map): String {
+        if (c.maybeApp && appCalled(c.place) != null) return openApp(c.place)
+        val around = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(c.place)))
+        val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=" + Uri.encode(c.place)))
+        val ok = if (c.near) go(around, web) else go(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(c.place))), around, web)
+        return if (!ok) t("ما لقيت خريطة في التلفون.", "There is no map app.")
+            else if (c.near) t("دي الخريطة على ${c.place}.", "The map, at ${c.place}.") else t("ده الطريق ل${c.place}.", "The way to ${c.place}.")
+    }
+
+    private fun appPage(name: String, remove: Boolean): String {
+        val pkg = appCalled(name) ?: return t("ما لقيت تطبيق «$name» في التلفون.", "I cannot find the app $name.")
+        val called = appName(pkg)
+        if (remove && pkg == packageName) return t("ده أنا! لو داير تحذفني، احذفني من إعدادات التلفون.", "That is me! Remove me from the phone's settings.")
+        val page = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+        if (!remove) return if (go(page)) t("دي معلومات $called.", "The page of $called.") else t("ما قدرت أفتحها.", "I could not open it.")
+        return if (go(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")), page)) t("التلفون بيسألك عن حذف $called. لو متأكد اضغط موافق، ولو لا قول: ارجع.", "The phone asks about removing $called. Press OK, or say: back.")
+            else t("ما قدرت أفتحها.", "I could not open it.")
+    }
+
+    /** Opens the page and, for the few with one plain switch, sets it there: Android lets no app do that by itself. */
+    private fun settingsPage(page: Direct.Page, on: Boolean?): String {
+        if (page == Direct.Page.AIRPLANE && on == true)
+            return ask(t("وضع الطيران بيقطع الاتصال والنت، وممكن ما أسمعك بعدو. أشغّلو؟ نعم أو لا.", "Airplane mode cuts calls and internet, and I may not hear you after. Turn it on? Yes or no.")) { setOnPage(page, true) }
+        return setOnPage(page, on)
+    }
+
+    private fun setOnPage(page: Direct.Page, on: Boolean?): String {
+        if (!go(Intent(page.action), Intent(android.provider.Settings.ACTION_SETTINGS))) return t("ما قدرت أفتحها.", "I could not open it.")
+        if (on == null || !page.toggle) return t("دي إعدادات ${page.spoken}.", "The settings: ${page.spoken}.")
+        val run = ++farRun
+        val word = if (on) t("شغّلت", "Turned on") else t("قفلت", "Turned off")
+        fun switchThere(): AccessibilityNodeInfo? {
+            val names = page.names.map { Commands.normalize(it) } + Commands.normalize(page.spoken)
+            val all = screenNodes(800).filter { it.isCheckable && it.isVisibleToUser }
+            val named = all.firstOrNull { node ->
+                var n: AccessibilityNodeInfo? = node; var up = 0; var hit = false
+                while (n != null && up < 3 && !hit) {
+                    val row = n
+                    // a row says its own name; anything holding a second switch is the page, not a row
+                    if (up > 0 && countCheckable(row) > 1) break
+                    val label = Commands.normalize(rowText(row))
+                    hit = names.any { it in label }
+                    n = n.parent; up++
+                }
+                hit
+            }
+            return named ?: all.singleOrNull()
+        }
+        main.postDelayed({ whenSettled {
+            if (run != farRun) return@whenSettled
+            val sw = switchThere()
+            when {
+                sw == null -> respond(t("فتحت ليك ${page.spoken}، لكن ما عرفت المفتاح. قول: الأرقام.", "I opened ${page.spoken} but could not find the switch. Say: numbers."))
+                sw.isChecked == on -> respond(if (on) t("${page.spoken} شغال أصلاً.", "${page.spoken} is already on.") else t("${page.spoken} مقفول أصلاً.", "${page.spoken} is already off."))
+                else -> {
+                    press(sw)
+                    main.postDelayed({
+                        if (run == farRun) respond(if (switchThere()?.isChecked == on) "$word ${page.spoken}." else t("ضغطت المفتاح، عاين لو اتغير.", "I pressed the switch; please look whether it changed."))
+                    }, 1_800)
+                }
+            }
+        } }, 700)
+        return ""
+    }
+
+    private fun countCheckable(n: AccessibilityNodeInfo, room: Int = 40): Int {
+        var c = if (n.isCheckable) 1 else 0
+        if (room > 0) for (i in 0 until n.childCount) { n.getChild(i)?.let { c += countCheckable(it, room - 1) }; if (c > 1) return c }
+        return c
+    }
+
+    private fun rowText(n: AccessibilityNodeInfo, depth: Int = 0): String =
+        listOfNotNull(n.text, n.contentDescription).joinToString(" ") + if (depth < 4) (0 until n.childCount).joinToString("") { i -> n.getChild(i)?.let { " " + rowText(it, depth + 1) }.orEmpty() } else ""
+
+    /** Down the page, looking after every step; the words are shown where they are, and nothing is pressed. */
+    private fun findDown(label: String) {
+        val run = ++farRun
+        beep(2)
+        fun look(times: Int, still: Int) {
+            if (run != farRun) return
+            val node = findByLabel(label)
+            if (node != null) {
+                val r = Rect().also { node.getBoundsInScreen(it) }
+                showMark(r, t("هنا", "Here")); showPointer(r.exactCenterX(), r.exactCenterY())
+                respond(t("لقيتها. لو داير أضغطها قول: اضغط على $label.", "Found it. To press it say: tap $label.")); return
+            }
+            if (times >= 15 || still >= 2) { respond(t("نزلت لآخر الصفحة وما لقيت «$label».", "I went to the end and did not find $label.")); return }
+            val before = screenPrint(true)
+            swipe(true)
+            main.postDelayed({ look(times + 1, if (screenPrint(true) == before) still + 1 else 0) }, 850)
+        }
+        look(0, 0)
+    }
+
+    private var undoField: Pair<String, String>? = null       // the app and field, and what was in it before Zol changed it
+    private fun fieldName(f: AccessibilityNodeInfo) = "${f.packageName}/${f.viewIdResourceName}"
+    private fun keepForUndo(field: AccessibilityNodeInfo) { if (!field.isPassword) undoField = fieldName(field) to realText(field) }
+
+    private fun editText(what: String): String {
+        val field = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return t("اضغط على خانة الكتابة أولاً.", "Select a text field first.")
+        if (field.isPassword && what != "paste") return t("دي خانة سر، ما بنسخ منها.", "This is a secret field; I do not copy from it.")
+        val old = realText(field)
+        val from = minOf(field.textSelectionStart, field.textSelectionEnd); val to = maxOf(field.textSelectionStart, field.textSelectionEnd)
+        val part = from in 0 until to && to <= old.length
+        val clip = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val no = t("ما قدرت هنا.", "I could not do that here.")
+        return when (what) {
+            "copy", "cut" -> {
+                if (old.isEmpty()) return t("الخانة فاضية.", "The field is empty.")
+                clip.setPrimaryClip(android.content.ClipData.newPlainText("Zol", if (part) old.substring(from, to) else old))
+                if (what == "copy") t("نسختو.", "Copied.")
+                else { keepForUndo(field); if (setFieldText(field, if (part) old.removeRange(from, to) else "")) t("قصيتو.", "Cut.") else no }
+            }
+            "paste" -> { keepForUndo(field); if (field.performAction(AccessibilityNodeInfo.ACTION_PASTE)) t("لصقتو.", "Pasted.") else no }
+            "all" -> if (old.isEmpty()) t("الخانة فاضية.", "The field is empty.") else if (field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0); putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, old.length) })) t("حددتو كلو.", "Selected.") else no
+            else -> {
+                val was = undoField?.takeIf { it.first == fieldName(field) } ?: return t("ما في حاجة أرجعها هنا.", "There is nothing to undo here.")
+                undoField = was.first to old                  // saying it again brings the change back
+                if (setFieldText(field, was.second)) t("رجّعتو.", "Undone.") else no
+            }
+        }
+    }
+
+    /** The list of open apps, and its own "close all" button; phones name it differently, and some have none. */
+    private fun closeAll(): String {
+        if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) return t("ما قدرت أفتح قايمة التطبيقات.", "I could not open the recent apps.")
+        val run = ++farRun
+        val names = setOf("مسح الكل", "محو الكل", "اغلاق الكل", "اغلق الكل", "ازاله الكل", "حذف الكل", "مسح جميع التطبيقات", "مسح جميع التطبيقات الاخيره", "clear all", "close all", "clear all recent apps")
+        fun button() = screenNodes(1500).firstOrNull { node -> node.isVisibleToUser &&
+            (Commands.normalize(listOfNotNull(node.contentDescription ?: node.text).joinToString("")).trim() in names ||
+                node.viewIdResourceName?.substringAfterLast('/').orEmpty().lowercase().replace("_", "").let { "clearall" in it || "clearbox" in it || "clearanim" in it }) }
+        fun look(tries: Int) { whenSettled {
+            if (run != farRun) return@whenSettled
+            val b = button()
+            when {
+                b != null -> { press(b); main.postDelayed({ if (run == farRun) { performGlobalAction(GLOBAL_ACTION_HOME); respond(t("قفلت كل التطبيقات.", "Closed all apps.")) } }, 1_200) }
+                tries < 6 -> { swipeSide(true); main.postDelayed({ if (run == farRun) look(tries + 1) }, 500) }    // on some phones it is past the last app
+                else -> { performGlobalAction(GLOBAL_ACTION_HOME); respond(t("ما لقيت زر «مسح الكل» في تلفونك. افتح التطبيق وقول: اقفل التطبيق.", "This phone has no close-all button. Open the app and say: close the app.")) }
+            }
+        } }
+        main.postDelayed({ look(0) }, 600)
+        return ""
+    }
+
     private fun closeApp(): String {
         val pkg = inFront()
         if (pkg.isEmpty() || pkg in launchers) return t("ما في تطبيق مفتوح قدامك.", "No app is open.")

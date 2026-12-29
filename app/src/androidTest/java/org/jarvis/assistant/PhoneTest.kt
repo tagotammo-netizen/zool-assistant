@@ -534,6 +534,46 @@ class PhoneTest {
         healthy("a slow line")
     }
 
+    /** Straight to the place: a settings page and its switch, the text in a field, down to a word, removing an app, closing all. */
+    @Test fun h7975_straightThere() {
+        fun wifi() = sh("settings get global wifi_on").trim()
+        val before = wifi()
+        val first = if (before == "0") "شغل" else "اقفل"; val back = if (before == "0") "اقفل" else "شغل"
+        say("$first الواي فاي", 500)
+        wait("Wi-Fi did not change", 20_000) { wifi() != before && history().any { "الواي فاي" in it && "زول:" in it } }
+        android.util.Log.i("ZolTest", "wifi: ${history()}")
+        say("$back الواي فاي", 500)
+        wait("Wi-Fi did not come back", 20_000) { (wifi() == "0") == (before == "0") && history().any { "الواي فاي" in it && "زول:" in it } }
+        say("افتح إعدادات البلوتوث", 1_500); assertTrue(front(), "settings" in front())
+        say("الرئيسية", 1_200)
+
+        sh("am start -a android.settings.SETTINGS --activity-clear-task"); SystemClock.sleep(2_500)
+        val word = if (app.resources.configuration.locales[0].language == "ar") "النظام" else "System"
+        say("انزل لحد ما تلقى $word", 500)
+        wait("$word was not found", 25_000) { history().any { "لقيتها" in it } }
+        say("انزل لحد ما تلقى قزقزقز", 500)
+        wait("It never gave up", 40_000) { history().any { "ما لقيت" in it } }
+        say("الرئيسية", 1_200)
+
+        val main = open(MainActivity::class.java); val field = main.findViewById<android.widget.EditText>(R.id.input)
+        fun text(): String { var x = ""; inst.runOnMainSync { x = field.text.toString() }; return x }
+        inst.runOnMainSync { field.setText("سلام يا أحمد"); field.setSelection(field.text.length); field.requestFocus() }; SystemClock.sleep(800)
+        assertTrue("${say("انسخ")}", history().any { "نسختو" in it })
+        say("امسح"); assertEquals("", text())
+        say("تراجع"); assertEquals("سلام يا أحمد", text())
+        say("امسح"); say("الصق"); assertEquals("سلام يا أحمد", text())
+        say("حدد الكل"); say("قص"); assertEquals("", text())
+
+        assertTrue("${say("احذف تطبيق زول")}", history().any { "ده أنا" in it })
+        assertTrue("${say("الساعة كم في دبي")}", history().any { "في دبي" in it }); assertTrue("${say("المساحة كم")}", history().any { "جيجا" in it })
+        sh("am start -a android.settings.SETTINGS"); SystemClock.sleep(1_500)
+        say("اقفل كل التطبيقات", 500)
+        wait("Close all said nothing", 40_000) { history().any { "قفلت كل" in it || "ما لقيت زر" in it } }
+        android.util.Log.i("ZolTest", "closeall: ${history()}")
+        assertTrue("closed: ${history()}", history().any { "قفلت كل" in it })
+        healthy("straight there")
+    }
+
     /** The look: pictures for the eye of whoever builds it. */
     @Test fun h798_theLook() {
         open(MainActivity::class.java)
