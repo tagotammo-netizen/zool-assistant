@@ -6238,21 +6238,21 @@ class JarvisService : AccessibilityService() {
         if (a == b) return t("قول اسم تطبيقين مختلفين.", "Name two different apps.")
         fun both() = try { windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.mapNotNull { it.root?.packageName?.toString() }.containsAll(listOf(a, b)) } catch (_: Exception) { false }
         fun open(pkg: String, beside: Boolean) = packageManager.getLaunchIntentForPackage(pkg)?.let {
-            startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (beside) Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT else 0)) }
+            startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                if (beside) Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK else 0)) }
+        fun later(ms: Long, act: () -> Unit) = main.postDelayed({ try { act() } catch (e: Exception) { log("تقسيم الشاشة: ${e.message}") } }, ms)
         fun tell() = respond(if (both()) t("فتحتهم الاتنين.", "Both are open.") else t("تلفونك ما قبل يقسم الشاشة بين التطبيقين ديل.", "The phone did not split the screen for these two."))
+        // first the one app, then the phone's own "split" action, then the other app in the free half
         open(a, false)
-        main.postDelayed({
-            open(b, true)
-            main.postDelayed({
-                if (both()) tell() else {
-                    open(a, false)
-                    main.postDelayed({
-                        performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
-                        main.postDelayed({ open(b, true); main.postDelayed({ tell() }, 2_000) }, 1_200)
-                    }, 1_000)
-                }
-            }, 2_200)
-        }, 1_500)
+        later(1_800) {
+            val split = performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+            android.util.Log.i("ZolTest", "toggle: $split")
+            later(1_500) {
+                android.util.Log.i("ZolTest", "after toggle: " + windows.map { "${it.type}:${it.root?.packageName}" })
+                open(b, true)
+                later(2_500) { android.util.Log.i("ZolTest", "after both: " + windows.map { "${it.type}:${it.root?.packageName}" }); tell() }
+            }
+        }
         return ""
     }
 
