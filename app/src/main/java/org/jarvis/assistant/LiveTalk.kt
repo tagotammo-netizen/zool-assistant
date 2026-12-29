@@ -34,8 +34,9 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
     @Volatile private var handle: String? = null
     private var model = 0
 
-    fun start(key: String, system: String) {
-        Thread({ run(key, system) }, "zol-talk").start()
+    /** [voice]: one of Google's voices, or null for its usual one. */
+    fun start(key: String, system: String, voice: String? = null) {
+        Thread({ run(key, system, voice) }, "zol-talk").start()
     }
 
     fun stop() { closed = true; live = false; ws?.close(); out.offer("") }
@@ -54,7 +55,7 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
         if (live) out.offer("""{"toolResponse":{"functionResponses":[{"id":${GeminiChat.q(id)},"name":${GeminiChat.q(name)},"response":{"result":${GeminiChat.q(result)}}}]}}""")
     }
 
-    private fun run(key: String, system: String) {
+    private fun run(key: String, system: String, voice: String?) {
         var failures = 0
         var first = true
         while (!closed) {
@@ -63,7 +64,7 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
                 val w = GeminiEar.Ws.open(host, port, GeminiEar.PATH + key, tls)
                 ws = w
                 if (closed) { w.close(); return }
-                w.send(setup(MODELS[model], system, handle))
+                w.send(setup(MODELS[model], system, handle, voice))
                 val until = System.nanoTime() + 12_000_000_000L
                 while (true) {
                     val m = w.receive(12_000) ?: throw IOException("setup")
@@ -82,7 +83,8 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
                 ws?.close()
                 if (closed) return
                 val r = e as? GeminiEar.Refused
-                if (r != null && !lived && r.modelGone && model < MODELS.size - 1) { model++; continue }
+                // gone, or its free talks for today are used up: the next model
+                if (r != null && (r.busy || (!lived && r.modelGone)) && model < MODELS.size - 1) { model++; handle = null; continue }
                 if (r != null && (r.keyWrong || r.busy)) { events.ended(r); return }
                 if (!lived) handle = null                      // the old conversation cannot be picked up: a new one
                 else failures = 0
@@ -143,16 +145,18 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
             tool("command", "Do one everyday thing at once with Zol's own command, in Arabic. This is the fastest way: always prefer it to pressing buttons. " +
                 "Forms: افتح <app> | اتصل ب <name> | ارسل رساله ل <name> تقول <text> | ارسل ل<name> واتساب تقول <text> | رد ب<text> | منبه الساعه <h> <m> | " +
                 "موقت <n> دقائق | ذكرني ب<text> الساعه <h> | ولع <device> | طفي <device> | ولع الكشاف | علي الصوت | وطي الصوت | اقرا الاشعارات | البطاريه | كم الساعه | " +
-                "الصلاه الجايه | شغل سوره <name> | التقط صوره | الرئيسيه | ارجع", "text" to "the command", need = listOf("text")),
+                "قسم الشاشه بين <app> و <app> | الصلاه الجايه | شغل سوره <name> | التقط صوره | الرئيسيه | ارجع", "text" to "the command", need = listOf("text")),
             tool("look", "See the screen now: the app in front, a numbered list of what is on it, and a picture. Call it before you answer anything about the screen; it changes by itself."),
             tool("act", "One step on the screen, using a number from the newest list. Gives back what changed and the new list.",
                 "action" to "tap, type, scroll, back, home, open or wait", "n" to "the element's number, for tap and type",
                 "text" to "the words for type, or the app's name for open", "direction" to "up or down, for scroll", need = listOf("action")),
+            tool("point", "Show the person where something is, without pressing it: a ring around it and your words beside it. Use it when they ask where or how, and teach one step at a time.",
+                "n" to "the element's number from the newest list", "text" to "two to six words, such as: اضغط هنا", need = listOf("n", "text")),
             tool("end_talk", "The person wants to finish the conversation. Say a short goodbye first."),
         )
 
-        fun setup(model: String, system: String, handle: String?): String =
-            """{"setup":{"model":"models/$model","generationConfig":{"responseModalities":["AUDIO"]},""" +
+        fun setup(model: String, system: String, handle: String?, voice: String? = null): String =
+            """{"setup":{"model":"models/$model","generationConfig":{"responseModalities":["AUDIO"]${if (voice == null) "" else ",\"speechConfig\":{\"voiceConfig\":{\"prebuiltVoiceConfig\":{\"voiceName\":" + GeminiChat.q(voice) + "}}}"}},""" +
                 """"systemInstruction":{"parts":[{"text":${GeminiChat.q(system)}}]},"tools":[{"functionDeclarations":[${TOOLS.joinToString(",")}]}],""" +
                 """"realtimeInputConfig":{"automaticActivityDetection":{"silenceDurationMs":700,"prefixPaddingMs":300}},""" +
                 """"inputAudioTranscription":{},"outputAudioTranscription":{},"contextWindowCompression":{"slidingWindow":{}},""" +

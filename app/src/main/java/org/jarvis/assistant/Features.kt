@@ -80,6 +80,8 @@ object Features {
                 Tile("🗣", "صوت زول", "", special = "voice"),
                 Tile("🔁", "غيّر الصوت", "", "غير الصوت")),
             menu("🛠", "الإعداد والصيانة", "المعالج، التحديث، المشاكل",
+                Tile("📌", "زر زول في الشاشة الرئيسية", "", special = "widget"),
+                Tile("🏠", "خلّي زول المساعد الأساسي", "", special = "assist"),
                 Tile("🧩", "معالج الإعداد", "", special = "wizard"),
                 Tile("🛡", "خلّي زول ما يقفل", "", special = "keepalive"),
                 Tile("⬇", "تحديث زول", "", special = "update"),

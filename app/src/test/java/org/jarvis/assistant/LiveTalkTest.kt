@@ -54,7 +54,14 @@ class LiveTalkTest {
     @Test fun theFreeLimitEndsItAtOnce() {
         val f = GeminiEarTest.Fake { _, _ -> listOf("CLOSEYou exceeded your current quota") }
         val e = Seen(); talk(f, e).start("k", "s"); e.wait("ended true")
-        assertEquals(1, f.connections)
+        assertEquals("each model once, none twice", LiveTalk.MODELS.size, f.connections)
+    }
+
+    @Test fun whenTheDailyTalksAreUsedUpTheNextModelTalks() {
+        val f = GeminiEarTest.Fake { _, m -> if (m.contains(LiveTalk.MODELS[0])) listOf("CLOSEYou exceeded your current quota") else listOf(ready) }
+        val e = Seen(); val t = talk(f, e); t.start("k", "s", "Kore"); e.wait("ready"); t.stop()
+        assertFalse(e.log.any { it.startsWith("ended") })
+        assertTrue(f.seen.last().contains("\"voiceName\":\"Kore\""))
     }
 
     @Test fun anOlderModelWhenTheNewestIsNotThere() {
@@ -73,7 +80,7 @@ class LiveTalkTest {
         val s = GeminiChat.Json.parse(LiveTalk.setup("m", "قل \"نعم\"\nوبس", "h")) as Map<*, *>
         val setup = s["setup"] as Map<*, *>
         val tools = ((setup["tools"] as List<*>)[0] as Map<*, *>)["functionDeclarations"] as List<*>
-        assertEquals(listOf("command", "look", "act", "end_talk"), tools.map { (it as Map<*, *>)["name"] })
+        assertEquals(listOf("command", "look", "act", "point", "end_talk"), tools.map { (it as Map<*, *>)["name"] })
         assertTrue(tools.all { (it as Map<*, *>)["behavior"] == "BLOCKING" })
     }
 
@@ -87,7 +94,7 @@ class LiveTalkTest {
     /** The commands the model is told about must be ones Zol knows. */
     @Test fun theCommandsTaughtToTheModelWork() {
         for (c in listOf("افتح الواتساب", "اتصل ب احمد", "ارسل رساله ل احمد تقول جاي", "ارسل لاحمد واتساب تقول جاي", "رد بتمام", "منبه الساعه 7 30", "موقت 5 دقائق",
-            "ذكرني بالدوا الساعه 8", "ولع المروحه", "ولع الكشاف", "علي الصوت", "اقرا الاشعارات", "البطاريه", "كم الساعه", "الصلاه الجايه", "شغل سوره الكهف", "التقط صوره", "الرئيسيه", "ارجع"))
+            "ذكرني بالدوا الساعه 8", "ولع المروحه", "ولع الكشاف", "علي الصوت", "اقرا الاشعارات", "البطاريه", "كم الساعه", "قسم الشاشه بين الواتساب و يوتيوب", "الصلاه الجايه", "شغل سوره الكهف", "التقط صوره", "الرئيسيه", "ارجع"))
             assertEquals(c, 1, Commands.parseAll(c).size)
     }
 }

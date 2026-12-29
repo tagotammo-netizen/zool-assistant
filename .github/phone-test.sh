@@ -36,6 +36,7 @@ e = [x for x in open('phone-out/events.txt', errors='replace') if re.search(r'wm
 j = max([n for n, x in enumerate(e) if 'com.android.settings/.Settings' in x or 'homepage.SettingsHomepage' in x] or [len(e)])
 k = min([n for n, x in enumerate(e) if n > j - 40 and 'com.android.settings/.Settings' in x] or [j])
 print('::notice title=events::' + '%0A'.join(x.strip()[6:210].replace('%', '%25') for x in e[max(0, k - 3):j + 14][:34]))
+print('::notice title=split::' + '%0A'.join(x[-300:] for x in open('phone-out/logcat.txt', errors='replace') if 'ZolTest' in x)[:900])
 print('::notice title=stalls::' + '%0A'.join([x for x in l if 'ANR in' in x or 'has died' in x][:8]))
 PY
 grep -A12 -E 'FATAL EXCEPTION|ANR in org.jarvis' phone-out/logcat.txt | head -60

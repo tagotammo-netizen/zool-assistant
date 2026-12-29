@@ -73,6 +73,7 @@ sealed class Cmd {
     data class Pc(val what: String, val text: String = "") : Cmd()   // the phone as a computer's mouse and keyboard
     data class Eyes(val on: Boolean) : Cmd()                 // winks drive the switch scanning
     object StopAll : Cmd()                                   // every feature that is running stops
+    data class Split(val first: String, val second: String) : Cmd()   // two apps on one screen
     data class Talk(val on: Boolean) : Cmd()                 // a live conversation with Gemini
     data class VoicePrint(val what: String) : Cmd()          // learn, on, off: only the person's voice gives commands
     data class Correct(val text: String) : Cmd()             // "لا قصدي …": what the last sentence meant
@@ -638,6 +639,19 @@ object Commands {
      * Sudanese ways of saying things that do not start with a command verb:
      * "ادي ابوي رنة" (call), "الشحن فاضل كم" (battery), "كتب لي رسالة لعلي قول ليهو…" (message).
      */
+    /** "الواتساب واليوتيوب", "يوتيوب و الساعة" -> the two names. A name that itself starts with و ("واتساب") stays whole. */
+    fun twoApps(w: List<String>): Pair<String, String>? {
+        for (i in 1 until w.size) {
+            val n = normalize(w[i])
+            if (n in setOf("و", "مع", "and", "with") && i + 1 < w.size) return w.take(i).joinToString(" ") to w.drop(i + 1).joinToString(" ")
+            if (n.startsWith("و") && n.length > 3) {
+                val second = (if (n in APP_ALIASES || n in WA_WORDS) w[i] else w[i].drop(1))
+                return w.take(i).joinToString(" ") to (listOf(second) + w.drop(i + 1)).joinToString(" ")
+            }
+        }
+        return null
+    }
+
     private fun sudaneseSpecial(text: String): Cmd? {
         val w = words(text).dropWhile { normalize(it) in FILLERS }
         if (w.isEmpty()) return null
@@ -810,6 +824,12 @@ object Commands {
             "send the last photo to", "send my last photo to")?.let { r -> Fun.voiceTarget(r).takeIf { it.isNotBlank() }?.let { return Cmd.SendPhoto(trimTail(it)) } }
         if (LifeLog.isQuestion(t)) return Cmd.AskMemory(t)
         rest(w, "اقرا رسايل", "اقرا لي رسايل", "اقرا رسائل", "رسايل")?.let { r -> if (r.isNotBlank() && words(r).size <= 3) return Cmd.AskMemory("رسايل $r") }
+        rest(w, "قسم الشاشه بين", "قسم الشاشه", "اقسم الشاشه بين", "اقسم الشاشه", "split the screen between", "split screen with", "split screen")
+            ?.let { r -> twoApps(words(r))?.let { return Cmd.Split(it.first, it.second) } }
+        if (normalize(w[0]) in setOf("افتح", "open")) {
+            val at = w.indexOfFirst { normalize(it) in setOf("جنب", "بجنب", "جمب", "بجانب", "beside") }
+            if (at in 2..w.size - 2) return Cmd.Split(w.subList(1, at).joinToString(" "), w.drop(at + 1).joinToString(" "))
+        }
         if (t in setOf("المحادثه الحيه", "محادثه حيه", "ابدا المحادثه", "ابدا محادثه", "اتكلم معاي", "اتكلم معي", "تكلم معاي", "خلينا نتكلم",
                 "عايز اتكلم معاك", "داير اتكلم معاك", "دردش معاي", "نتونس", "ونسني", "live talk", "talk to me")) return Cmd.Talk(true)
         if (t in setOf("اقفل المحادثه", "وقف المحادثه", "انهي المحادثه", "اقفل المحادثه الحيه", "end the conversation")) return Cmd.Talk(false)

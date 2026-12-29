@@ -191,6 +191,36 @@ class PhoneTest {
         healthy("live talk")
     }
 
+    /** The warm voice cannot be had (wrong key): the phone's voice says it, and Zol listens again. */
+    @Test fun h3_theVoiceNeverLeavesHimSilentOrStuck() {
+        prefs.edit().putString("gemini_key", Secrets.seal("AIzaSyWrongWrongWrongWrongWrongWrongWro")).putBoolean("ai_gemini", true).commit()
+        assertTrue(JarvisService.instance!!.warmVoiceOn())
+        say("كم الساعة", 12_000)
+        healthy("voice")
+        assertNotEquals("بتكلم… استنى لمن أخلص", JarvisService.instance!!.hearing())
+        prefs.edit().remove("gemini_key").remove("ai_gemini").commit()
+    }
+
+    @Test fun h4_keysAreKeptEncrypted() {
+        prefs.edit().putString("gemini_key", "AQ.plain-key-from-before").commit()
+        Secrets.sealOld(app); SystemClock.sleep(300)
+        assertFalse(prefs.getString("gemini_key", "")!!.contains("plain"))
+        assertEquals("AQ.plain-key-from-before", Secrets.get(app, "gemini_key"))
+        prefs.edit().remove("gemini_key").commit()
+    }
+
+    @Test fun h5_twoAppsAndTheAssistantButton() {
+        val said = say("قسم الشاشة بين الإعدادات والساعة", 9_500)
+        healthy("split screen")
+        assertTrue("$said", said.any { it.contains("الاتنين") || it.contains("ما قبل") || it.contains("لم أجد") })
+        android.util.Log.i("ZolTest", "split: $said")
+        app.startActivity(Intent(Intent.ACTION_ASSIST).setPackage(app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        SystemClock.sleep(2_500)
+        healthy("assistant")
+        inst.runOnMainSync { JarvisService.instance!!.stopListening() }
+        say("الرئيسية", 1_000)
+    }
+
     @Test fun i_keyBoxAndOtherScreensOpen() {
         val a = open(MainActivity::class.java)
         inst.runOnMainSync { a.findViewById<View>(R.id.btnGeminiKey).performClick() }

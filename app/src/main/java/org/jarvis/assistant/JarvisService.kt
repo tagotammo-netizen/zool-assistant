@@ -213,6 +213,8 @@ class JarvisService : AccessibilityService() {
         main.postDelayed(habitTick, 60_000)
         main.postDelayed(stopButtonTick, 3_000)
         main.postDelayed(planTick, 60_000)
+        main.postDelayed(warmPrepare, 25_000)
+        Thread { Secrets.sealOld(this) }.start()
         log("الخدمة تعمل.")
         ProactiveReceiver.schedule(this)
         try { registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (_: Exception) {}
@@ -321,6 +323,9 @@ class JarvisService : AccessibilityService() {
         board?.hide()
         board = null
         hideBubble()
+        stopVoice()
+        warmPlayer?.close(); warmPlayer = null
+        Thread { reader.close() }.start()
         cancelRecognition()
         ear?.stop()
         ear = null
@@ -563,7 +568,7 @@ class JarvisService : AccessibilityService() {
                     ear?.stop()
                     listenOnce()
                 } else if (listening && ear?.active != true && now >= noStartBefore && lastActivity > 0 &&
-                    now - lastActivity > 40_000 && tts?.isSpeaking != true) {
+                    now - lastActivity > 40_000 && !speaking()) {
                     log("الاستماع تعطّل، أعيد تشغيله.")
                     rebuildRecognizer()
                     ensureRecognizer()
@@ -579,7 +584,7 @@ class JarvisService : AccessibilityService() {
     private fun listenOnce() {
         if (!listening) return
         lastActivity = SystemClock.elapsedRealtime()
-        if (tts?.isSpeaking == true || clipPlayer != null) { ear?.muted = true; resume(500); return }   // not my own voice
+        if (speaking()) { ear?.muted = true; resume(500); return }   // not my own voice
         if (talk != null) { talkListen(); return }
         if (useOfflineEar()) { ear?.stop(); offlineListen(); return }
         if (cloudStt()) { cloudListen(); return }
@@ -626,7 +631,7 @@ class JarvisService : AccessibilityService() {
     /** Someone started talking: one request, fed with the sound from the ear (and the moment before). */
     private fun gateSession() {
         val e = ear ?: return
-        if (!listening || gateActive || tts?.isSpeaking == true || clipPlayer != null) return
+        if (!listening || gateActive || speaking()) return
         if (SystemClock.elapsedRealtime() < noStartBefore) return
         ensureRecognizer()
         val pipe = e.openPipe() ?: return
@@ -698,7 +703,7 @@ class JarvisService : AccessibilityService() {
 
     /** Another app is playing sound (music, a video): then "زول" must open the sentence, not just appear in it. */
     private fun othersPlaying(): Boolean {
-        if (quran?.playing == true || clipPlayer != null || findPlayer != null) return false
+        if (quran?.playing == true || speaking() || findPlayer != null) return false
         return try { (getSystemService(AUDIO_SERVICE) as AudioManager).isMusicActive } catch (_: Exception) { false }
     }
 
@@ -849,7 +854,7 @@ class JarvisService : AccessibilityService() {
             talk != null && talkTool.isNotEmpty() && pending == null -> "بنفّذ…"
             talk != null && talkVoice?.playing == true -> "بتكلم… اضغط الزر العائم لو عايز تقاطعني"
             talk != null && pending == null && ear?.active == true && ear?.muted != true -> "محادثة حية: اتكلم عادي، من غير كلمة «${Commands.wakeWord}»"
-            tts?.isSpeaking == true || clipPlayer != null -> "بتكلم… استنى لمن أخلص"
+            speaking() -> "بتكلم… استنى لمن أخلص"
             cloudBusy -> "سامعك… بكتب كلامك"
             micSilentSince != 0L -> "المايك ما واصل لزول: في تطبيق تاني ماسكو، أو أندرويد مانعو"
             useOfflineEar() -> null
@@ -865,7 +870,7 @@ class JarvisService : AccessibilityService() {
     /** The microphone stays shut only while Zol talks: the end of a sentence that was cut off is not always reported. */
     private fun unstickMic() {
         val e = ear ?: return
-        if (listening && e.active && e.muted && tts?.isSpeaking != true && clipPlayer == null && findPlayer == null && recorder == null) resume(100)
+        if (listening && e.active && e.muted && !speaking() && findPlayer == null && recorder == null) resume(100)
     }
 
     /** For the status screen: is sound reaching Zol's own ear? */
@@ -890,8 +895,8 @@ class JarvisService : AccessibilityService() {
     private fun cloudSttReady() = geminiKey().isNotBlank()
 
     /** The Gemini key: its own field, or the smart-mode key when the smart server is Gemini. */
-    private fun geminiKey(): String = GeminiChat.cleanKey(prefs.getString("gemini_key", "").orEmpty()).ifEmpty {
-        if (prefs.getString("ai_url", "").orEmpty().contains(GOOGLE_HOST)) GeminiChat.cleanKey(prefs.getString("ai_key", "").orEmpty()) else ""
+    private fun geminiKey(): String = GeminiChat.cleanKey(Secrets.get(this, "gemini_key")).ifEmpty {
+        if (prefs.getString("ai_url", "").orEmpty().contains(GOOGLE_HOST)) GeminiChat.cleanKey(Secrets.get(this, "ai_key")) else ""
     }
 
     private fun cloudStt() = cloudSttReady() && SystemClock.elapsedRealtime() >= cloudOffUntil && (prefs.getBoolean("stt_cloud", false) || SystemClock.elapsedRealtime() < cloudSttUntil)
@@ -924,6 +929,7 @@ class JarvisService : AccessibilityService() {
             if (cloudBusy) { cloudNext = pcm; return }
             cloudBusy = true
         }
+        if (warmVoiceOn()) { val k = geminiKey(); val v = warmVoiceName(); Thread { reader.warm(k, v) }.start() }
         Thread {
             var sound: Sound? = pcm
             while (sound != null) {
@@ -2163,7 +2169,7 @@ class JarvisService : AccessibilityService() {
         override fun run() {
             main.postDelayed(this, 5 * 60_000L)
             if (!prefs.getBoolean("pro_on", false) || !prefs.getBoolean("habits_on", true)) return
-            if (tts?.isSpeaking == true || beads != null || translating || learning != null || sleepEnd != 0L) return
+            if (speaking() || beads != null || translating || learning != null || sleepEnd != 0L) return
             if (pending != null && SystemClock.elapsedRealtime() < pendingUntil) return
             val now = localMinute()
             val offered = counts("habits_offered")
@@ -2458,7 +2464,7 @@ class JarvisService : AccessibilityService() {
             }
         })
         talk = session
-        session.start(geminiKey(), talkPrompt())
+        session.start(geminiKey(), talkPrompt(), prefs.getString("warm_voice_name", null))
         if (!listening) { talkOwnsMic = true; startListening(false) } else { cancelRecognition(); offlineEar.cancel(); resume(100) }
         main.removeCallbacks(talkIdle)
         main.postDelayed(talkIdle, 10_000)
@@ -2470,6 +2476,7 @@ class JarvisService : AccessibilityService() {
         talk = null
         session.stop()
         talkVoice?.close(); talkVoice = null
+        hideMark()
         talkTool = ""; talkQueue.clear()
         main.removeCallbacks(talkIdle); main.removeCallbacks(talkToolLate)
         ear?.tap = null
@@ -2570,6 +2577,13 @@ class JarvisService : AccessibilityService() {
                 agentTyped = if (step.action == "tap") agentTyped else ""
                 agentSink = { talkDone(it) }
                 agentDoStep(step)
+            }
+            "point" -> {
+                val node = args["n"]?.toIntOrNull()?.let { agentNode(it) }
+                if (node == null) { talkDone("That element is not there any more. Call look again."); return }
+                val r = Rect().also { node.getBoundsInScreen(it) }
+                showMark(r, args["text"].orEmpty().take(40))
+                talkDone("Shown for 8 seconds. Nothing was pressed.")
             }
             "command" -> talkCommand(args["text"].orEmpty())
             "end_talk" -> { talkDone("ok"); main.postDelayed({ endTalk("") }, 2_500) }
@@ -2680,7 +2694,7 @@ class JarvisService : AccessibilityService() {
         safely { recordFile?.delete() }
         safely { agentEnd() }
         pending = null
-        safely { tts?.stop() }
+        safely { stopVoice() }
         safely { sendBroadcast(Intent(ACTION_CLOSE_SCREENS).setPackage(packageName)) }   // the captions screen and the like
         stopButtonQuietUntil = SystemClock.elapsedRealtime() + 5_000
         hideStopButton()
@@ -3229,7 +3243,7 @@ class JarvisService : AccessibilityService() {
         if (smartIsGemini()) return askGemini(system, user, images)
         var base = prefs.getString("ai_url", "").orEmpty().trim().trimEnd('/')
         if (!base.startsWith("http")) base = "http://$base"
-        val key = prefs.getString("ai_key", "").orEmpty().trim()
+        val key = Secrets.get(this, "ai_key").trim()
         val model = visionModel(base, key) ?: return null
         return try {
             val body = JSONObject().put("model", model).put("temperature", 0.2).put("max_tokens", maxTokens)
@@ -3289,7 +3303,7 @@ class JarvisService : AccessibilityService() {
             question.ifBlank { t("وصف لي الشاشة دي، وخصوصاً الصورة أو الفيديو لو في.", "Describe this screen, especially any picture or video.") }, listOf(image))
         var base = prefs.getString("ai_url", "").orEmpty().trim().trimEnd('/')
         if (!base.startsWith("http")) base = "http://$base"
-        val key = prefs.getString("ai_key", "").orEmpty().trim()
+        val key = Secrets.get(this, "ai_key").trim()
         val model = visionModel(base, key) ?: run {
             main.post { log("السيرفر الذكي ما عندو موديل بيشوف الصور.") }
             return null
@@ -3849,6 +3863,7 @@ class JarvisService : AccessibilityService() {
     }
 
     private fun agentDoStep(step: Agent.Step) {
+        hideMark()
         log("وكيل $agentStep: ${step.action} ${step.n} ${if (step.action == "type") "" else step.text}".trim())
         val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
         val own = pkg == packageName
@@ -3964,6 +3979,53 @@ class JarvisService : AccessibilityService() {
         val view = pointer ?: return
         pointer = null
         try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view) } catch (_: Exception) {}
+    }
+
+    // a ring around a button with a few words beside it: "press here"
+
+    private var mark: View? = null
+    private val markGone = Runnable { hideMark() }
+
+    private class MarkView(context: Context, private val target: Rect, private val words: String) : View(context) {
+        private val d = resources.displayMetrics.density
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFC107.toInt(); style = Paint.Style.STROKE; strokeWidth = 5 * d }
+        private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF20B3954.toInt() }
+        private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 20 * d; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+        private val origin = IntArray(2)
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            getLocationOnScreen(origin)
+            val box = RectF(target).apply { offset(-origin[0].toFloat(), -origin[1].toFloat()); inset(-6 * d, -6 * d) }
+            canvas.drawRoundRect(box, 14 * d, 14 * d, ring)
+            if (words.isBlank()) return
+            val w = ink.measureText(words) + 28 * d
+            val h = 42 * d
+            val x = box.centerX().coerceIn(minOf(w / 2, width / 2f), maxOf(width - w / 2, width / 2f))
+            val top = if (box.bottom + h + 12 * d < height) box.bottom + 10 * d else box.top - h - 10 * d
+            canvas.drawRoundRect(RectF(x - w / 2, top, x + w / 2, top + h), 12 * d, 12 * d, back)
+            canvas.drawText(words, x, top + h / 2 - (ink.descent() + ink.ascent()) / 2, ink)
+        }
+    }
+
+    private fun showMark(target: Rect, words: String) {
+        hideMark()
+        val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
+        try {
+            val v = MarkView(this, target, words)
+            (getSystemService(WINDOW_SERVICE) as WindowManager).addView(v, lp)
+            mark = v
+            main.postDelayed(markGone, 8_000)
+        } catch (_: Exception) {}
+    }
+
+    private fun hideMark() {
+        main.removeCallbacks(markGone)
+        val v = mark ?: return
+        mark = null
+        try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v) } catch (_: Exception) {}
     }
 
     private var lastErr = -1
@@ -4546,7 +4608,7 @@ class JarvisService : AccessibilityService() {
             return
         }
         if (card.urgent) beep(3)
-        try { tts?.stop() } catch (_: Exception) {}
+        stopVoice()
         say(card.text)
         if (card.urgent) say(card.text, add = true)
     }
@@ -5149,6 +5211,13 @@ class JarvisService : AccessibilityService() {
     /** The fixed instructions plus what is useful to know right now: facts the person told Zol, devices, current app. */
     /** The phone's Arabic voices, one after the other (each phone has its own). */
     private fun nextVoice(): String {
+        if (warmVoiceOn()) {
+            val names = LiveReader.VOICES.map { it.first }
+            val next = names[(names.indexOf(warmVoiceName()) + 1) % names.size]
+            prefs.edit().putString("warm_voice_name", next).apply()
+            warmVoiceChanged()
+            return t("ده صوتي الجديد. لو ما عجبك قول: غيّر الصوت.", "This is my new voice. Say: change voice, for another.")
+        }
         val engine = tts ?: return t("صوت النطق ما جاهز.", "Speech is not ready.")
         val voices = try { engine.voices.orEmpty().filter { it.locale.language == "ar" && !it.isNetworkConnectionRequired }.sortedBy { it.name } }
             catch (_: Exception) { emptyList() }
@@ -5189,7 +5258,7 @@ class JarvisService : AccessibilityService() {
         var base = prefs.getString("ai_url", "").orEmpty().trim().trimEnd('/')
         if (base.isEmpty()) return null
         if (!base.startsWith("http")) base = "http://$base"
-        val key = prefs.getString("ai_key", "").orEmpty().trim()
+        val key = Secrets.get(this, "ai_key").trim()
         return try {
             val body = JSONObject()
                 .put("model", prefs.getString("ai_model", "").orEmpty().trim())
@@ -5312,7 +5381,7 @@ class JarvisService : AccessibilityService() {
                 override fun onStart(utteranceId: String?) { lastActivity = SystemClock.elapsedRealtime(); ear?.muted = true }
                 override fun onDone(utteranceId: String?) {
                     resume(300); if (reading) scheduleReadAdvance()
-                    main.post { if (tts?.isSpeaking != true) quran?.duck(false) }
+                    main.post { if (!speaking()) quran?.duck(false) }
                 }
                 override fun onStop(utteranceId: String?, interrupted: Boolean) { resume(300) }
                 @Deprecated("Deprecated in Java")
@@ -5322,8 +5391,16 @@ class JarvisService : AccessibilityService() {
     }
 
     private fun say(text: String, add: Boolean = false) {
-        val engine = tts
         if (text.isBlank()) { resume(300); return }
+        talkVoice?.hush()                                 // Zol's question is not said over the conversation
+        // recorded by the family first, then Zol's own warm voice, then the phone's
+        val recorded = Commands.isArabic(text) && prefs.getBoolean("voice_clips", true) && voiceFile(text).length() > 0
+        if (!recorded && sayWarm(text, add)) return
+        sayPhone(text, add)
+    }
+
+    private fun sayPhone(text: String, add: Boolean = false) {
+        val engine = tts
         if (ttsReady && engine != null) {
             val arabic = Commands.isArabic(text)
             if (arabic && arabicVoice == false && !warnedVoice) {
@@ -5333,7 +5410,7 @@ class JarvisService : AccessibilityService() {
             // a reply recorded in a Sudanese voice is played instead of the engine
             ownVoice.said(text, SystemClock.elapsedRealtime())
             val clip = if (arabic && prefs.getBoolean("voice_clips", true)) voiceFile(text).takeIf { it.length() > 0 } else null
-            if (clip != null && (!add || (engine.isSpeaking != true && clipPlayer == null)) && playClip(clip)) return
+            if (clip != null && (!add || (!speaking())) && playClip(clip)) return
             engine.language = if (arabic) Locale.forLanguageTag("ar") else Locale.US
             if (arabic) prefs.getString("tts_voice", null)?.let { name ->
                 try { engine.voices?.firstOrNull { it.name == name }?.let { engine.voice = it } } catch (_: Exception) {}
@@ -5351,6 +5428,124 @@ class JarvisService : AccessibilityService() {
         resume(300)                                       // no voice available: just keep listening
     }
 
+    // ------------------------------------------------------------------ the conversation's voice, for everything Zol says
+
+    private val reader by lazy { LiveReader() }
+    private var warmPlayer: TalkVoice? = null
+    private var warmSpeed = 1f
+    @Volatile private var warmId = 0                      // each sentence has its number: what comes late for an old one is dropped
+    @Volatile private var warmBusy = false
+    private val warmNext = ArrayDeque<String>()
+    @Volatile private var warmOffUntil = 0L               // it failed a moment ago: the phone's voice meanwhile
+
+    private fun speaking() = tts?.isSpeaking == true || clipPlayer != null || warmBusy
+
+    private fun stopVoice() {
+        warmId++; warmBusy = false; warmNext.clear()
+        warmPlayer?.hush()
+        try { tts?.stop() } catch (_: Exception) {}
+    }
+
+    fun warmVoiceOn() = prefs.getBoolean("warm_voice", true) && prefs.getBoolean("ai_gemini", false) && geminiKey().isNotEmpty()
+
+    private fun warmVoiceName() = prefs.getString("warm_voice_name", null) ?: LiveReader.DEFAULT_VOICE
+
+    /** Kept outside the phone's backup: it can be made again. */
+    private fun warmFile(text: String) = File(File(noBackupFilesDir, "zolvoice/" + warmVoiceName()).apply { mkdirs() }, VoicePack.fileName(text).removeSuffix(".m4a") + ".pcm")
+
+    private fun keepSound(text: String, r: LiveReader.Read) {
+        if (!LiveReader.keep(text) || !LiveReader.faithful(text, r.words)) return
+        try {
+            val f = warmFile(text)
+            val part = File(f.path + ".part")
+            part.writeBytes(r.sound); part.renameTo(f)
+            val all = f.parentFile?.listFiles().orEmpty()
+            if (all.size > 400) all.sortedBy { it.lastModified() }.take(80).forEach { it.delete() }
+        } catch (_: Exception) {}
+    }
+
+    /** Say it in the warm voice. False when it cannot be now (switched off, no internet and not kept): the phone's voice says it. */
+    private fun sayWarm(text: String, add: Boolean): Boolean {
+        if (!warmVoiceOn()) return false
+        if (add && speaking()) { if (!warmBusy) return false; warmNext.addLast(text); return true }
+        val file = warmFile(text)
+        val kept = file.length() > 0
+        if (!kept && (!online() || SystemClock.elapsedRealtime() < warmOffUntil)) return false
+        val speed = prefs.getFloat("tts_rate", 1f)
+        val player = try {
+            warmPlayer?.takeIf { warmSpeed == speed } ?: TalkVoice(speed).also { warmPlayer?.close(); warmPlayer = it; warmSpeed = speed }
+        } catch (_: Exception) { return false }
+        val next = ArrayList(warmNext)
+        stopVoice()
+        if (add) warmNext.addAll(next)
+        clipPlayer?.let { try { it.release() } catch (_: Exception) {} }
+        clipPlayer = null
+        val id = ++warmId
+        warmBusy = true
+        ear?.muted = true
+        lastActivity = SystemClock.elapsedRealtime()
+        ownVoice.said(text, SystemClock.elapsedRealtime())
+        if (quran?.playing == true) quran?.duck(true)
+        // a question before sending or paying must be said word for word: it is checked before it is heard
+        val exact = pending != null
+        val key = geminiKey()
+        val voice = warmVoiceName()
+        val started = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun phoneInstead() { if (id == warmId && !started.get()) { warmId++; warmBusy = false; sayPhone(text) } }
+        val late = Runnable { phoneInstead() }
+        if (!kept) main.postDelayed(late, if (exact) 7_000 else 3_500)
+        Thread {
+            var ok = true
+            try {
+                if (kept) { val b = file.readBytes(); file.setLastModified(System.currentTimeMillis()); if (id == warmId) { started.set(true); player.play(b) } }
+                else {
+                    val r = reader.read(key, voice, text) { pcm -> if (!exact && id == warmId) { started.set(true); player.play(pcm) } }
+                    keepSound(text, r)
+                    if (exact) { if (LiveReader.faithful(text, r.words)) { if (id == warmId) { started.set(true); player.play(r.sound) } } else ok = false }
+                }
+            } catch (e: Exception) {
+                ok = false
+                val refused = e as? GeminiEar.Refused
+                warmOffUntil = SystemClock.elapsedRealtime() + if (refused != null) 10 * 60_000L else 30_000L
+                if (refused != null) cloudLog("الصوت الجديد ما متاح هسي، بتكلم بصوت التلفون. (${refused.reason.take(80)})")
+            }
+            main.post {
+                main.removeCallbacks(late)
+                if (!ok && !started.get()) phoneInstead() else if (id == warmId) warmEnd(id)
+            }
+        }.start()
+        return true
+    }
+
+    /** Wait until the last sound was heard, then go on: the next sentence, the next paragraph, or listening. */
+    private fun warmEnd(id: Int) {
+        if (id != warmId) return
+        if (warmPlayer?.playing == true) { main.postDelayed({ warmEnd(id) }, 80); return }
+        warmBusy = false
+        warmNext.removeFirstOrNull()?.let { say(it); return }
+        quran?.duck(false)
+        resume(100)
+        if (reading) scheduleReadAdvance()
+    }
+
+    /** Prepare the everyday replies one by one while nothing else is going on, so they come at once and without internet. */
+    private val warmPrepare = object : Runnable {
+        override fun run() {
+            main.postDelayed(this, 7_000)
+            if (!warmVoiceOn() || talk != null || speaking() || cloudBusy || !online() || SystemClock.elapsedRealtime() < warmOffUntil) return
+            val text = (voicePhrases() + VoicePack.OFTEN.map { if (sudani()) Sudani.convert(it) else it }).firstOrNull { warmFile(it).length() == 0L && it !in warmSkipped } ?: return
+            val key = geminiKey(); val voice = warmVoiceName()
+            Thread {
+                try { keepSound(text, reader.read(key, voice, text)) } catch (_: Exception) { warmOffUntil = SystemClock.elapsedRealtime() + 30 * 60_000L }
+                main.post { if (warmFile(text).length() == 0L) warmSkipped.add(text) }      // read wrongly: not asked for again and again
+            }.start()
+        }
+    }
+    private val warmSkipped = HashSet<String>()
+
+    /** Another voice was chosen in the app. */
+    fun warmVoiceChanged() { main.post { stopVoice(); warmSkipped.clear(); warmOffUntil = 0L } }
+
     // ------------------------------------------------------------------ Zol's own (Sudanese) voice
 
     private var clipPlayer: MediaPlayer? = null
@@ -5362,7 +5557,7 @@ class JarvisService : AccessibilityService() {
 
     /** False when the recording cannot be played (then the engine says it). */
     private fun playClip(file: File): Boolean {
-        try { tts?.stop() } catch (_: Exception) {}
+        stopVoice()
         clipPlayer?.let { try { it.release() } catch (_: Exception) {} }
         clipPlayer = null
         return try {
@@ -5494,6 +5689,7 @@ class JarvisService : AccessibilityService() {
             is Cmd.Pc -> pcCommand(c)
             is Cmd.Eyes -> if (c.on) startEyes() else stopEyes()
             Cmd.StopAll -> stopEverything()
+            is Cmd.Split -> splitScreen(c.first, c.second)
             is Cmd.Talk -> if (c.on) startTalk() else { endTalk(""); t("تمام.", "OK.") }
             is Cmd.VoicePrint -> voiceprintCommand(c.what)
             is Cmd.Correct -> correctLast(c.text)
@@ -5651,10 +5847,10 @@ class JarvisService : AccessibilityService() {
                 stopFindPhone()
                 clipPlayer?.let { try { it.stop(); it.release() } catch (_: Exception) {} }
                 clipPlayer = null
-                val talking = tts?.isSpeaking == true || reading
+                val talking = speaking() || reading
                 if (!talking) quran?.pause()
                 stopQibla()
-                try { tts?.stop() } catch (_: Exception) {}
+                stopVoice()
                 reading = false; readQueue.clear(); main.removeCallbacks(readAdvance)
                 ""
             }
@@ -6027,6 +6223,50 @@ class JarvisService : AccessibilityService() {
         lastAppAt = SystemClock.elapsedRealtime()
         val label = app.loadLabel(packageManager)
         return t("أفتح $label.", "Opening $label.")
+    }
+
+    /** The app a person means, or null. */
+    private fun appCalled(name: String): String? {
+        val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        return Commands.matchApp(name, apps.map { it.loadLabel(packageManager).toString() })?.let { apps[it].activityInfo.packageName }
+    }
+
+    /** Two apps on one screen. Phones do it in two ways, so it looks at the screen afterwards and says what really happened. */
+    private fun splitScreen(first: String, second: String): String {
+        val a = appCalled(first) ?: return t("لم أجد تطبيق \"$first\".", "I cannot find the app \"$first\".")
+        val b = appCalled(second) ?: return t("لم أجد تطبيق \"$second\".", "I cannot find the app \"$second\".")
+        if (a == b) return t("قول اسم تطبيقين مختلفين.", "Name two different apps.")
+        fun both() = try { windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.mapNotNull { it.root?.packageName?.toString() }.containsAll(listOf(a, b)) } catch (_: Exception) { false }
+        fun open(pkg: String, beside: Boolean) = packageManager.getLaunchIntentForPackage(pkg)?.let {
+            startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (beside) Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT else 0)) }
+        fun tell() = respond(if (both()) t("فتحتهم الاتنين.", "Both are open.") else t("تلفونك ما قبل يقسم الشاشة بين التطبيقين ديل.", "The phone did not split the screen for these two."))
+        open(a, false)
+        main.postDelayed({
+            open(b, true)
+            main.postDelayed({
+                if (both()) tell() else {
+                    open(a, false)
+                    main.postDelayed({
+                        performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+                        main.postDelayed({ open(b, true); main.postDelayed({ tell() }, 2_000) }, 1_200)
+                    }, 1_000)
+                }
+            }, 2_200)
+        }, 1_500)
+        return ""
+    }
+
+    /** Called from the home-screen buttons, or by holding the home or power button when Zol is the phone's assistant. */
+    fun summoned(action: String?) {
+        main.post {
+            markActive()
+            val canTalk = geminiKey().isNotEmpty() && prefs.getBoolean("ai_screen", false) && prefs.getBoolean("ai_gemini", false) && online()
+            when {
+                talk != null -> endTalk(t("تمام، مع السلامة.", "Goodbye."))
+                action == ZolWidget.TALK || (action != ZolWidget.LISTEN && canTalk) -> respond(startTalk())
+                else -> pushToTalk()
+            }
+        }
     }
 
     // ------------------------------------------------------------------ smart home (ESP32)

@@ -14,6 +14,11 @@ object VoicePack {
         "الحمد لله على السلامة.", "رسلتها للمرافق.",
     )
 
+    /** More replies said often: prepared ahead in Zol's own voice, so they come at once and without internet. */
+    val OFTEN = listOf("تمام.", "الحمد لله.", "العفو.", "ألغيت.", "قل الرقم.", "توقفت.", "نعم؟", "شغّلت الكشاف.", "طفّيت الكشاف.", "انتهى الإملاء.",
+        "تمام، مع السلامة.", "لا توجد إشعارات جديدة.", "لا يوجد نص في الشاشة.", "ما في حاجة شغالة.", "لحظة، بشوف الشاشة.", "برسلها في واتساب.",
+        "النت قاطع هسي، والسؤال ده محتاج نت.", "وقفت المهمة.", "تمت المهمة.", "أنا زول، معاك. شنو الداير تعملو هسي؟")
+
     /** Two replies are the same recording when their words are the same (punctuation and diacritics aside). */
     fun key(text: String): String = Commands.normalize(text).replace(Regex("[^\\p{L}\\p{N} ]"), "").replace(Regex(" +"), " ").trim()
 

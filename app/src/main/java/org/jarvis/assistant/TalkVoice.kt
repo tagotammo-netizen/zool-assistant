@@ -7,8 +7,9 @@ import android.os.SystemClock
 import java.util.concurrent.LinkedBlockingQueue
 
 /** Plays the live conversation's voice (24 kHz) as it comes, and says when it is being heard. */
-class TalkVoice {
+class TalkVoice(speed: Float = 1f) {
     private val queue = LinkedBlockingQueue<ByteArray>()
+    private val rate = speed
     @Volatile private var closed = false
     @Volatile private var endsAt = 0L
     private val track: AudioTrack = AudioTrack.Builder()
@@ -22,12 +23,13 @@ class TalkVoice {
     val playing get() = queue.isNotEmpty() || SystemClock.elapsedRealtime() < endsAt + 350
 
     init {
+        if (speed != 1f) try { track.playbackParams = track.playbackParams.setSpeed(speed) } catch (_: Exception) {}
         track.play()
         Thread({
             while (!closed) {
                 val pcm = try { queue.take() } catch (_: InterruptedException) { break }
                 if (closed || pcm.isEmpty()) continue
-                endsAt = maxOf(endsAt, SystemClock.elapsedRealtime()) + pcm.size * 1000L / (RATE * 2)
+                endsAt = maxOf(endsAt, SystemClock.elapsedRealtime()) + (pcm.size * 1000L / (RATE * 2) / rate).toLong()
                 try { track.write(pcm, 0, pcm.size) } catch (_: Exception) {}
             }
             try { track.release() } catch (_: Exception) {}

@@ -406,8 +406,8 @@ class MainActivity : AppCompatActivity() {
         view.setCompoundDrawablesRelativeWithIntrinsicBounds(start, null, end, null)
     }
 
-    private fun geminiKey(): String = GeminiChat.cleanKey(prefs.getString("gemini_key", "").orEmpty()).ifEmpty {
-        if (prefs.getString("ai_url", "").orEmpty().contains(JarvisService.GOOGLE_HOST)) GeminiChat.cleanKey(prefs.getString("ai_key", "").orEmpty()) else ""
+    private fun geminiKey(): String = GeminiChat.cleanKey(Secrets.get(this, "gemini_key")).ifEmpty {
+        if (prefs.getString("ai_url", "").orEmpty().contains(JarvisService.GOOGLE_HOST)) GeminiChat.cleanKey(Secrets.get(this, "ai_key")) else ""
     }
 
     private fun geminiKeyMissing() = geminiKey().isEmpty()
@@ -432,7 +432,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("مفتاح Gemini")
             .setMessage("مفتاح واحد مجاني بيكفي لكل حاجة. اضغط «جيب مفتاح»، سجّل بحساب Google، واضغط Create API key وانسخو. " +
                 "بيبدا بـ AQ. أو AIza، والاتنين شغالين.\n\n" +
-                "الحاجات البتختارها تحت بترسل لـ Google: الكلام البتقال جنب التلفون، ونص الشاشة وصورتها وقت المهام والأسئلة. " +
+                "الحاجات البتختارها تحت بترسل لـ Google: الكلام البتقال جنب التلفون، ونص الشاشة وصورتها وقت المهام والأسئلة، والكلام البيقولو زول عشان ينطقو بصوت سمح (ومنو الرسايل البيقراها ليك). " +
                 "وفي الخطة المجانية Google ممكن تستعملها في تحسين منتجاتها.")
             .setView(box)
             .setPositiveButton("احفظ وجرّب", null)
@@ -452,7 +452,7 @@ class MainActivity : AppCompatActivity() {
             val typed = field.text.toString()
             val key = GeminiChat.cleanKey(typed).ifEmpty { old }
             if (key.isEmpty() || (typed.isNotBlank() && GeminiChat.cleanKey(typed).length < 20)) { field.error = "المفتاح ناقص. انسخو كلو."; return@setOnClickListener }
-            val edit = prefs.edit().putString("gemini_key", key).putBoolean("stt_cloud", hear.isChecked)
+            val edit = prefs.edit().putString("gemini_key", Secrets.seal(key)).putBoolean("stt_cloud", hear.isChecked)
                 .putBoolean("ai_gemini", act.isChecked).putBoolean("agent_on", act.isChecked).putBoolean("ai_screen", act.isChecked)
             if (hear.isChecked) edit.putString("engine", "google")          // "always offline" would win over Gemini
             // another server, or an old Gemini setup with its own key, must not win over this one
@@ -688,7 +688,7 @@ class MainActivity : AppCompatActivity() {
     private fun loadSettings() {
         loading = true
         for ((id, key) in textSettings)
-            findViewById<EditText>(id).setText(prefs.getString(key, if (key == "wa_cc") "249" else ""))
+            findViewById<EditText>(id).setText(if (key == "ai_key") Secrets.get(this, key) else prefs.getString(key, if (key == "wa_cc") "249" else ""))
         for ((id, key, default) in switchSettings)
             findViewById<MaterialSwitch>(id).isChecked = prefs.getBoolean(key, default)
         findViewById<MaterialSwitch>(R.id.switchOfflineEar).isChecked = prefs.getString("engine", "google") == "offline"
@@ -739,7 +739,7 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().remove("prayer_lat").remove("prayer_lon").apply()
         val edit = prefs.edit()
         for ((id, key) in textSettings) findViewById<EditText>(id).text.toString().let {
-            edit.putString(key, if (key == "ai_key") GeminiChat.cleanKey(it) else it.trim()) }
+            edit.putString(key, if (key == "ai_key") Secrets.seal(GeminiChat.cleanKey(it)) else it.trim()) }
         edit.apply()
         if (findViewById<MaterialButtonToggleGroup>(R.id.wakeGroup).checkedButtonId == R.id.wakeCustom) {
             val word = findViewById<EditText>(R.id.wakeCustomText).text.toString().trim()
@@ -1246,7 +1246,7 @@ class MainActivity : AppCompatActivity() {
         "reply_style", "prayer_alert", "prayer_before", "prayer_city", "prayer_lat", "prayer_lon",
         "head_kb_auto", "head_kb_dwell", "quran_reciter", "quran_continue", "azkar_alert",
         "fall_on", "inactive_hours", "switch_mode", "switch_scan", "switch_volume", "aac_custom",
-        "tts_voice", "tts_rate", "tts_pitch", "tts_pronounce", "voice_clips", "tts_fix", "auto_update", "stt_cloud", "ai_gemini")
+        "tts_voice", "tts_rate", "tts_pitch", "tts_pronounce", "voice_clips", "tts_fix", "auto_update", "stt_cloud", "ai_gemini", "warm_voice", "warm_voice_name")
 
     private val exportSettingsFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
@@ -1532,19 +1532,36 @@ class MainActivity : AppCompatActivity() {
 
     private fun pickVoice() {
         val service = JarvisService.instance ?: run { toast("فعّل خدمة زول أولاً"); return }
-        val voices = service.arabicVoices()
-        if (voices.isEmpty()) { toast("ما لقيت أصوات عربية. نزّل صوت العربي من إعدادات النطق"); openVoiceSettings(true); return }
-        val labels = (listOf("الصوت الافتراضي") + voices.map { it.second }).toTypedArray()
+        val warm = LiveReader.VOICES
+        val phone = service.arabicVoices()
+        val labels = (warm.map { "✨ ${it.first} • ${it.second}" } + "صوت التلفون الافتراضي (بدون نت)" + phone.map { "التلفون: " + it.second }).toTypedArray()
         AlertDialog.Builder(this).setTitle("اختار صوت زول").setItems(labels) { _, i ->
-            if (i == 0) prefs.edit().remove("tts_voice").apply() else prefs.edit().putString("tts_voice", voices[i - 1].first).apply()
+            if (i < warm.size) {
+                prefs.edit().putBoolean("warm_voice", true).putString("warm_voice_name", warm[i].first).apply()
+                if (geminiKeyMissing() || !prefs.getBoolean("ai_gemini", false)) {
+                    toast("الصوت ده محتاج مفتاح Gemini، وتعليم على «جاوب أسئلتي ونفّذ المهام»")
+                    askGeminiKey()
+                    return@setItems
+                }
+            } else {
+                val edit = prefs.edit().putBoolean("warm_voice", false)
+                if (i == warm.size) edit.remove("tts_voice") else edit.putString("tts_voice", phone[i - warm.size - 1].first)
+                edit.apply()
+            }
+            service.warmVoiceChanged()
             renderVoice()
-            service.sayNow(service.voicePhrases()[0] + " ده صوتي الجديد.")
+            service.sayNow("ده صوتي الجديد.")
         }.show()
     }
 
     private fun renderVoice() {
         val chosen = prefs.getString("tts_voice", null)
-        findViewById<TextView>(R.id.voiceName).text = if (chosen == null) "الصوت الافتراضي لمحرك النطق" else "الصوت: $chosen"
+        findViewById<TextView>(R.id.voiceName).text = when {
+            JarvisService.instance?.warmVoiceOn() == true -> "صوت المحادثة الحية: ${prefs.getString("warm_voice_name", null) ?: LiveReader.DEFAULT_VOICE}. " +
+                "الردود المتكررة محفوظة وبتشتغل بدون نت. غيرها بدون نت بصوت التلفون. الكلام البيقولو زول بيترسل لـ Google عشان يتنطق."
+            chosen == null -> "الصوت الافتراضي لمحرك النطق"
+            else -> "الصوت: $chosen"
+        }
         val box = findViewById<LinearLayout>(R.id.voiceList)
         box.removeAllViews()
         val phrases = JarvisService.instance?.voicePhrases()

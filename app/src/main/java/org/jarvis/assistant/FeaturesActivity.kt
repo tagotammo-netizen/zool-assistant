@@ -132,6 +132,20 @@ class FeaturesActivity : AppCompatActivity() {
                 return
             }
         }
+        when (tile.special) {
+            "widget" -> {
+                val m = getSystemService(android.appwidget.AppWidgetManager::class.java)
+                val asked = try { m.isRequestPinAppWidgetSupported && m.requestPinAppWidget(android.content.ComponentName(this, ZolWidget::class.java), null, null) } catch (_: Exception) { false }
+                if (!asked) Toast.makeText(this, "اضغط مطوّل على الشاشة الرئيسية ← الأدوات ← زول", Toast.LENGTH_LONG).show()
+                return
+            }
+            "assist" -> {
+                val screens = listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, Settings.ACTION_SETTINGS)
+                for (s in screens) try { startActivity(Intent(s)); break } catch (_: Exception) {}
+                Toast.makeText(this, "اختار «تطبيق المساعد الرقمي» ← زول", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
         val service = JarvisService.instance ?: run {
             Toast.makeText(this, "فعّل خدمة زول أولاً", Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
