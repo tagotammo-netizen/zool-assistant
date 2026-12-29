@@ -24,7 +24,7 @@ class MediaAndVisionTest {
         assertEquals(Cmd.Seek(false), Commands.parse("زول رجع الفيديو"))
         assertEquals(Cmd.SeeScreen(""), Commands.parse("زول وصف لي الصورة"))
         assertEquals(Cmd.SeeScreen(""), Commands.parse("زول شنو في الصورة"))
-        assertEquals(Cmd.Media("playpause"), Commands.parse("زول وقف الفيديو"))
+        assertEquals(Cmd.Media("pause"), Commands.parse("زول وقف الفيديو"))
     }
 
     @Test fun youtubeResults() {

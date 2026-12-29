@@ -402,6 +402,27 @@ class PhoneTest {
         assertTrue("${say("رقم اثنين")}", history().none { it.contains("Done") || it.contains("There is no") })
     }
 
+    /** A song plays on the phone while Zol listens: he notices, stays well, and the commands for it do no harm. */
+    @Test fun h79_overASong() {
+        val s = JarvisService.instance!!
+        val rate = 16_000
+        val tone = ShortArray(rate * 12) { (Math.sin(it * 2 * Math.PI * 440 / rate) * 6_000).toInt().toShort() }
+        val track = android.media.AudioTrack.Builder().setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build())
+            .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(rate).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(android.media.AudioTrack.MODE_STATIC).setBufferSizeInBytes(tone.size * 2).build()
+        track.write(tone, 0, tone.size)
+        prefs.edit().putString("gemini_key", "AIzaSyTestTestTestTestTestTestTestTestT").putBoolean("stt_cloud", true).commit()
+        inst.runOnMainSync { s.startListening(false) }
+        SystemClock.sleep(1_500)
+        track.play()
+        SystemClock.sleep(6_000)
+        healthy("a song"); assertTrue(s.listening)
+        for (c in listOf("وقف الفيديو", "كمل الفيديو", "الفيديو البعدو", "وطي صوت الفيديو", "تخطى الإعلان")) { val said = say(c, 700); healthy(c); assertFalse("$c: $said", said.any { it.contains("لم أفهم") || it.contains("أفكر") }) }
+        track.stop(); track.release()
+        inst.runOnMainSync { s.stopListening() }
+        prefs.edit().remove("gemini_key").putBoolean("stt_cloud", false).commit()
+    }
+
     /** Reading the screen stops at a word, and Zol is ready at once. */
     @Test fun h8_readingStops() {
         open(FeaturesActivity::class.java); SystemClock.sleep(800)

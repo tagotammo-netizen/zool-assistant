@@ -72,6 +72,7 @@ sealed class Cmd {
     object VoiceBank : Cmd()
     data class Pc(val what: String, val text: String = "") : Cmd()   // the phone as a computer's mouse and keyboard
     data class Eyes(val on: Boolean) : Cmd()                 // winks drive the switch scanning
+    object SkipAd : Cmd()                                    // the "skip" button of a video's advertisement
     object CloseApp : Cmd()                                  // the app in front, closed and not only left
     object LastApp : Cmd()                                   // the app that was in front before this one
     object StopAll : Cmd()                                   // every feature that is running stops
@@ -781,6 +782,29 @@ object Commands {
     /** The person's own message, shown back by the chat app. */
     fun isSelf(sender: String): Boolean = sender.filter { it.isLetter() }.lowercase() in setOf("أنت", "انت", "إنت", "you", "أنا", "me")
 
+    private val MEDIA_THING = setOf("الفيديو", "فيديو", "الاغنيه", "الغنيه", "الموسيقي", "الغنا", "المقطع", "اليوتيوب")
+
+    /** "وقف الفيديو" said twice must not start it again, so stop and go on are two commands and not one switch. */
+    private fun mediaOf(text: String): Cmd? {
+        val w = words(text).map { normalize(it).trim() }.filter { it.isNotEmpty() }.dropWhile { it in FILLERS }
+        if (w.size !in 2..4) return null
+        val t = w.joinToString(" ")
+        if (t in setOf("تخطي الاعلان", "تخطي الاعلانات", "اتخطي الاعلان", "فوت الاعلان", "عدي الاعلان", "طنش الاعلان", "skip ad", "skip the ad")) return Cmd.SkipAd
+        val at = w.indexOfFirst { it in MEDIA_THING }
+        if (at < 0) return null
+        val o = w.filterIndexed { i, x -> i != at && x !in setOf("ده", "دا", "دي", "شويه", "لي", "هسي") }
+        val sound = "صوت" in o || "الصوت" in o
+        return when {
+            o.any { it in setOf("البعدو", "البعده", "البعدها", "الجاي", "الجايه", "التالي", "التاليه") } && o.size == 1 -> Cmd.Media("next")
+            o.any { it in setOf("القبلو", "القبله", "القبلها", "الفات", "الفاتت", "السابق", "السابقه") } && o.size == 1 -> Cmd.Media("prev")
+            o.size == 1 && o[0] in setOf("وقف", "اوقف", "سكت", "قيف") -> Cmd.Media("pause")
+            o.size == 1 && o[0] in setOf("كمل", "واصل") -> Cmd.Media("play")
+            (o.size == 1 || sound && o.size == 2) && o[0] in setOf("وطي", "نزل", "خفض", "اخفض", "قلل") && (sound || o[0] != "نزل") -> Cmd.Volume(false)
+            (o.size == 1 || sound && o.size == 2) && o[0] in setOf("علي", "ارفع", "زود") -> Cmd.Volume(true)
+            else -> null
+        }
+    }
+
     fun parse(text: String): Cmd? {
         if (isEmergency(text)) return Cmd.Emergency
         // before everything else: the button's own name can be a command ("وين زر رجوع")
@@ -791,6 +815,7 @@ object Commands {
             "التطبيق السابق", "ارجع للتطبيق السابق", "رجعني للتطبيق السابق", "التطبيق القبلو", "ارجع للتطبيق القبلو", "التطبيق الفات", "ارجع للتطبيق الفات",
             "افتح التطبيق السابق", "افتح التطبيق القبلو", "previous app", "last app" -> return Cmd.LastApp
         }
+        mediaOf(text)?.let { return it }
         featureOf(text, sure = true)?.let { return it }
         if (Fun.calc(text) != null) return Cmd.Calc(text)
         teachOf(text)?.let { return it }

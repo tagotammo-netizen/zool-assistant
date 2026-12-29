@@ -375,6 +375,7 @@ class JarvisService : AccessibilityService() {
             log("لا يوجد إذن للميكروفون.")
             return
         }
+        overMediaOn = prefs.getBoolean("over_media", true)
         val offlineReady = offlineEar.missing().isEmpty() && !offlineEarFailed
         if (!SpeechRecognizer.isRecognitionAvailable(this) && !cloudStt() && !useOfflineEar()) {
             // no Google recogniser on this phone: Gemini or the offline ear listens instead, when one of them is set up
@@ -718,7 +719,7 @@ class JarvisService : AccessibilityService() {
 
     private fun newEar() = MicGate({ main.post { gateSession() } }, { sound -> cloudHeard(sound) }, { main.post { earSilenced() } },
         { session -> androidSilences(session) }, voiceDetector(), { pre -> bargedIn(pre) })
-        .also { it.over = { mayBarge() }; it.source = MicSources.order(prefs.getInt("ear_source", MicSources.CALL), silencedTries) }
+        .also { it.over = { mayBarge() }; it.media = { mediaPlaying() }; it.onMedia = { on -> main.post { mediaSentence(on) } }; it.source = MicSources.order(prefs.getInt("ear_source", MicSources.CALL), silencedTries) }
 
     // ---- the person speaks over Zol: his voice waits at once, then what was said decides
 
@@ -819,6 +820,32 @@ class JarvisService : AccessibilityService() {
     private fun othersPlaying(): Boolean {
         if (quran?.playing == true || speaking() || findPlayer != null) return false
         return try { (getSystemService(AUDIO_SERVICE) as AudioManager).isMusicActive } catch (_: Exception) { false }
+    }
+
+    @Volatile private var mediaNow = false
+    @Volatile private var mediaLook = 0L
+
+    /** A video, a song or the Quran is playing on this phone (looked at twice a second; asked by the ear all the time). */
+    private fun mediaPlaying(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - mediaLook > 500) {
+            mediaLook = now
+            mediaNow = overMediaOn && talk == null && ring == null && !warmBusy && !phoneSpeaking && clipPlayer == null && findPlayer == null && beads == null &&
+                !dictating && !translating && captionListeners.isEmpty() &&
+                (quran?.playing == true || try { (getSystemService(AUDIO_SERVICE) as AudioManager).isMusicActive } catch (_: Exception) { false })
+        }
+        return mediaNow
+    }
+    @Volatile private var overMediaOn = true
+    private var mediaHeardAt = -60_000L                   // the last sentence that was louder than the video
+    private val mediaLoud = Runnable { quietOthers(false) }
+
+    /** While the person speaks over a video it goes down, so the words are clear, and comes back after them. */
+    private fun mediaSentence(on: Boolean) {
+        if (talk != null) return
+        main.removeCallbacks(mediaLoud)
+        if (on) { mediaHeardAt = SystemClock.elapsedRealtime(); quietOthers(true); main.postDelayed(mediaLoud, 9_000) }
+        else main.postDelayed(mediaLoud, 400)
     }
 
     /** Android's own answer: is it giving this recording silence? (Zeros alone can be a quiet room on some phones.) */
@@ -2065,6 +2092,8 @@ class JarvisService : AccessibilityService() {
             when (kind) {
                 "next" -> q.next()
                 "prev" -> q.prev()
+                "pause" -> if (q.playing) q.pause()
+                "play" -> if (!q.playing) q.resume()
                 else -> if (q.playing) q.pause() else q.resume()
             }
             return t("حاضر.", "Done.")
@@ -2072,6 +2101,8 @@ class JarvisService : AccessibilityService() {
         val code = when (kind) {
             "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
             "prev" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
             else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
         }
         val audio = getSystemService(AUDIO_SERVICE) as AudioManager
@@ -4642,7 +4673,10 @@ class JarvisService : AccessibilityService() {
                 trainQueue != null || dictating || (pending != null && now < pendingUntil) || now < awakeUntil || captionListeners.isNotEmpty() ||
                 agentActive()
             if (!inMode && heard.isNotBlank() && othersPlaying() && list.none { Commands.isEmergency(it) } &&
-                list.none { Commands.wakeAtStart(it) }) { resume(200); return }
+                list.none { Commands.wakeAtStart(it) || (now - mediaHeardAt < 15_000 && Commands.stripWake(it) != null) }) {
+                ear?.overMedia?.crowd?.wrong()                    // the video itself, or people beside the phone
+                resume(200); return
+            }
             if (wellbeing != null && heard.isNotBlank()) {               // the answer to "are you alright?"
                 log("سمعت: $heard")
                 markActive()
@@ -6225,6 +6259,11 @@ class JarvisService : AccessibilityService() {
                     showPointer(r.exactCenterX(), r.exactCenterY())
                     t("أهو، جنب السهم.", "There, by the arrow.")
                 }
+            }
+            Cmd.SkipAd -> {
+                val node = listOf("تخطي الاعلان", "تخطي الاعلانات", "تخطي", "skip ad", "skip ads", "skip").firstNotNullOfOrNull { findByLabel(it) }
+                if (node == null) t("ما شايف زر تخطي هسي. يمكن الإعلان لسه ما بيتخطى.", "I see no skip button now.")
+                else { val r = Rect().also { node.getBoundsInScreen(it) }; showPointer(r.exactCenterX(), r.exactCenterY()); press(node); t("حاضر.", "Done.") }
             }
             Cmd.CloseApp -> closeApp()
             Cmd.LastApp -> lastAppAgain()

@@ -106,8 +106,10 @@ class VoiceStart(private val minLevel: Double = 6.0) {
  * Tells the person's voice from Zol's own coming back from the speaker, so "وقف" is heard while Zol talks. It learns
  * how loud Zol comes back; a voice clearly louder than that for a quarter of a second is the person.
  */
-class BargeIn(private val minLevel: Double = 45.0, private val ratio: Double = 1.8, private val needMs: Long = 240, private val learnMs: Long = 500) {
+class BargeIn(private val minLevel: Double = 45.0, private val ratio: Double = 1.8, private val needMs: Long = 240, private val learnMs: Long = 500,
+              /** After it was taught once, a pause does not make it learn again from whoever happens to be speaking. */ private val once: Boolean = false) {
     private var echo = 0.0
+    private var hit = 0.0                                  // how loud the last one was that it took for the person
     private var most = 0.0                                 // the loudest moment of the voice that is being judged
     private var began = -1L
     private var last = 0L
@@ -120,7 +122,7 @@ class BargeIn(private val minLevel: Double = 45.0, private val ratio: Double = 1
         last = now
         val loud = level > maxOf(minLevel, echo * ratio)
         // the first moments only teach it, unless they are far louder than Zol has ever been
-        if (now - began < learnMs && !(echo > 0 && level > maxOf(minLevel, echo * ratio * 2))) { echo = maxOf(echo, level); return false }
+        if (now - began < learnMs && !(once && echo > 0) && !(echo > 0 && level > maxOf(minLevel, echo * ratio * 2))) { echo = maxOf(echo, level); return false }
         if (loud && voice) { over += step; most = maxOf(most, level) }
         else {
             over = maxOf(0L, over - step / 2)
@@ -129,11 +131,42 @@ class BargeIn(private val minLevel: Double = 45.0, private val ratio: Double = 1
         }
         if (over < needMs) return false
         over = 0L
+        hit = most
         return true
     }
 
+    /** As quiet as the loudspeaker alone: the person has stopped. */
+    fun quiet(level: Double) = level < maxOf(minLevel, echo * 1.25)
+
     /** It was Zol himself or a noise: that loud is not the person. */
-    fun wrong() { echo = maxOf(echo, most.coerceAtMost(echo * 3 + 100)); most = 0.0 }
+    fun wrong() { echo = maxOf(echo, maxOf(most, hit).coerceAtMost(echo * 3 + 100)); most = 0.0; hit = 0.0 }
+}
+
+/**
+ * The person's words over a video or a song on the same phone. The video never falls silent, so waiting for silence would
+ * send the video's own talk and never end: a sentence is only what is clearly louder than the loudspeaker, until it stops.
+ */
+class OverMedia(private val endMs: Long = 700, private val mostMs: Long = 8_000) {
+    enum class Event { NONE, START, END }
+    val crowd = BargeIn(ratio = 1.7, needMs = 200, learnMs = 700, once = true)
+    var open = false
+        private set
+    private var from = 0L
+    private var quietFrom = -1L
+
+    fun feed(level: Double, voice: Boolean, now: Long): Event {
+        if (!open) {
+            if (!crowd.feed(level, voice, now)) return Event.NONE
+            open = true; from = now; quietFrom = -1L
+            return Event.START
+        }
+        if (crowd.quiet(level) || !voice) { if (quietFrom < 0) quietFrom = now } else quietFrom = -1L
+        if (now - from < mostMs && !(quietFrom >= 0 && now - quietFrom >= endMs)) return Event.NONE
+        open = false
+        return Event.END
+    }
+
+    fun close() { open = false }
 }
 
 /** Keeps the last moments of sound, so the start of a sentence ("زول…") is not lost while a request opens. */

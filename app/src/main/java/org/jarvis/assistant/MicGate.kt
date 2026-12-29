@@ -83,6 +83,11 @@ class MicGate(
     /** Zol's voice is playing and may be interrupted: the microphone is then watched for the person's voice only. */
     @Volatile var over: (() -> Boolean)? = null
     val barge = BargeIn()
+    /** A video or a song is playing on the phone: then only a voice clearly over it is a sentence. */
+    @Volatile var media: (() -> Boolean)? = null
+    /** Such a sentence begins (true) or ended (false), on the ear's thread. */
+    @Volatile var onMedia: (Boolean) -> Unit = {}
+    val overMedia = OverMedia()
     /** Someone's voice, not a noise (always true on a phone without the detector). */
     val someone get() = voice?.speaking ?: true
     private var capture: Sound? = null
@@ -217,6 +222,21 @@ class MicGate(
                 try { out.write(loud, 0, n) } catch (_: Exception) { detach() }   // the recogniser closed its end
                 continue
             }
+            // the live conversation hears everything by itself; when the video stops in the middle of a sentence, that sentence is finished this way
+            if (tap == null && !muted && now >= quietUntil && (overMedia.open || media?.invoke() == true)) {
+                if (!overMedia.open) {
+                    capture?.end(); capture = null                       // the video's own talk
+                    preRoll.add(buf, n)
+                } else capture?.add(buf.copyOf(n).also { SpeechGate.amplify(it, n, gain) }, n)
+                when (overMedia.feed(heard, someone, now)) {
+                    OverMedia.Event.START -> { onMedia(true); if (captureMode) sentence(now) else { overMedia.close(); onSpeech() } }
+                    OverMedia.Event.END -> { val c = capture; capture = null; c?.end(); onMedia(false) }
+                    OverMedia.Event.NONE -> {}
+                }
+                wasQuiet = true
+                continue
+            }
+            overMedia.close()
             val rec = capture
             if (rec != null) {                         // a sentence is being recorded: until a short silence
                 val level = heard
