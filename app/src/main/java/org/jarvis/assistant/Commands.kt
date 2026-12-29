@@ -74,7 +74,7 @@ sealed class Cmd {
     data class Eyes(val on: Boolean) : Cmd()                 // winks drive the switch scanning
     object StopAll : Cmd()                                   // every feature that is running stops
     data class Point(val label: String) : Cmd()              // show where a button is, without pressing it
-    data class Split(val first: String, val second: String) : Cmd()   // two apps on one screen
+    data class Feature(val title: String, val on: Boolean) : Cmd()   // one of Zol's own features by its name; no title: the list
     data class Talk(val on: Boolean) : Cmd()                 // a live conversation with Gemini
     data class VoicePrint(val what: String) : Cmd()          // learn, on, off: only the person's voice gives commands
     data class Correct(val text: String) : Cmd()             // "لا قصدي …": what the last sentence meant
@@ -482,7 +482,7 @@ object Commands {
         return sb.toString()
     }
 
-    private fun distance(a: String, b: String): Int {
+    fun distance(a: String, b: String): Int {
         var prev = IntArray(b.length + 1) { it }
         for (i in 1..a.length) {
             val cur = IntArray(b.length + 1)
@@ -613,15 +613,105 @@ object Commands {
         return null
     }
 
+    private val TURN_ON = setOf("شغل", "شغلي", "شغلو", "افتح", "فعل", "ابدا", "جيب", "دور", "open", "start")
+    private val TURN_OFF = setOf("وقف", "اوقف", "اقفل", "قفل", "طفي", "اطفي", "عطل", "الغي", "stop", "close")
+
+    /**
+     * "شغل المسبحة", "افتح ميزة بنك الصوت", "وقف التحكم بالعيون": Zol's own features by name. [sure]: only an exact name or the
+     * word "ميزة", before anything else is tried; otherwise the other names too, when no command fits.
+     */
+    private fun featureOf(text: String, sure: Boolean): Cmd? {
+        val w = words(text).dropWhile { normalize(it) in FILLERS }
+        if (w.isEmpty() || w.size > 9) return null
+        val verb = normalize(w[0]).trim()
+        val on = verb in TURN_ON; val off = verb in TURN_OFF
+        val name = if (on || off) w.drop(1).joinToString(" ") else w.joinToString(" ")
+        val n = normalize(name).trim()
+        if (n in setOf("الميزات", "ميزات", "كل الميزات", "قايمه الميزات", "ميزات زول")) return if (off) Cmd.StopAll else Cmd.Feature("", true)
+        val said = n.split(' ').any { it in setOf("ميزه", "الميزه", "خاصيه", "الخاصيه") }
+        if (!on && !off && !said) return null
+        if (sure && !said) {
+            val tile = Features.titled(name)?.takeIf { it.sub.isEmpty() } ?: return null
+            if (n == "البطاريه" || n.endsWith("الاستماع") && off) return null      // the torch is called "بطارية" too
+            if (off && offOf(tileCmd(tile)) == null) return null
+            return Cmd.Feature(tile.title, on).let { featureCmd(it) ?: it }
+        }
+        Features.find(name, loose = said)?.let { tile ->
+            if (!said && tile.sub.isNotEmpty() && ' ' !in tile.title) return null          // "افتح الرسائل" is the phone's own app
+            return Cmd.Feature(tile.title, !off).let { featureCmd(it) ?: it }
+        }
+        if (!said) return null
+        val bare = w.filter { normalize(it) !in setOf("ميزه", "الميزه", "خاصيه", "الخاصيه") }.joinToString(" ")
+        return parse(bare)?.takeIf { it !is Cmd.OpenApp } ?: Cmd.Feature(name, !off)
+    }
+
+    /** The command that a feature's button gives, or null when it needs a screen of its own. */
+    private fun tileCmd(tile: Features.Tile): Cmd? = when (tile.special) {
+        "" -> parse(tile.command)
+        "head" -> Cmd.Head(true)
+        "pc" -> Cmd.Pc("on")
+        "offline" -> Cmd.OfflinePack
+        "dialects" -> Cmd.CommunityDialects
+        "update" -> Cmd.CheckUpdate
+        else -> null
+    }
+
+    /** The opposite of a command that leaves something running. */
+    fun offOf(on: Cmd?): Cmd? = when (on) {
+        is Cmd.Head -> Cmd.Head(false)
+        is Cmd.Eyes -> Cmd.Eyes(false)
+        is Cmd.HeadKeyboard -> Cmd.HeadKeyboard(false)
+        is Cmd.Numbers -> Cmd.Numbers(false)
+        is Cmd.Board -> Cmd.Board(false)
+        is Cmd.TranslateMode -> Cmd.TranslateMode(false)
+        is Cmd.Dim -> Cmd.Dim(false)
+        is Cmd.KeepScreen -> Cmd.KeepScreen(false)
+        is Cmd.Tasbeeh -> Cmd.Tasbeeh(false)
+        is Cmd.Quran -> Cmd.QuranCtl("stop")
+        is Cmd.Sleep -> Cmd.Sleep(0)
+        is Cmd.FindPhone -> Cmd.FindPhone(false)
+        is Cmd.Talk -> Cmd.Talk(false)
+        is Cmd.Pc, Cmd.Captions, Cmd.Train, is Cmd.Learn -> Cmd.StopAll
+        else -> null
+    }
+
+    /** What to do for a feature named by voice; null when its screen must be opened, or there is nothing to stop. */
+    fun featureCmd(c: Cmd.Feature): Cmd? {
+        val tile = Features.ALL.firstOrNull { it.title == c.title } ?: return null
+        if (tile.special == "listen") return if (c.on) null else Cmd.StopListening
+        val on = tileCmd(tile)
+        return if (c.on) on else offOf(on)
+    }
+
+    private val STOP_WORDS = setOf("وقف", "اوقف", "توقف", "قف", "خلاص", "كفايه", "كفايا", "اسكت", "stop", "enough")
+    private val STOPS = STOP_WORDS + HUSH + setOf("اقفل", "اقفلو", "وقفو", "وقفها", "خلاص وقف", "وقف خلاص", "وقف القرايه", "وقف القراءه", "وقف القرايا", "خلي القرايه", "بطل", "بطل قرايه", "خلاص اسكت", "يا زول وقف")
+
+    /** The whole sentence asks Zol to stop talking. */
+    fun isStop(text: String): Boolean {
+        val w = normalize(text).split(' ').filter { it.isNotEmpty() && it != "يا" && it != "زول" && it != "ياخ" }
+        return w.isNotEmpty() && (w.joinToString(" ") in STOPS || (w.size <= 4 && w.all { it in STOP_WORDS }))
+    }
+
+    /** The stop word a sentence ends with ("... اضغط على الإعدادات وقف وقف"): Zol's own voice can be heard before it. */
+    fun lastStop(text: String): String? = normalize(text).split(' ').filter { it.isNotEmpty() && it != "زول" && it != "ياخ" }.lastOrNull()?.takeIf { it in STOP_WORDS }
+
+    /** Only the verb was heard ("زول افتح…"): the rest comes in the next breath. */
+    fun isBareVerb(text: String): Boolean = normalize(text).trim() in setOf("افتح", "شغل", "اتصل", "اتصل ب", "ارسل", "رسل", "ارسل ل", "رسل ل", "ابحث", "ابحث عن", "ذكرني", "فعل", "open", "call")
+
+    /** The person's own message, shown back by the chat app. */
+    fun isSelf(sender: String): Boolean = sender.filter { it.isLetter() }.lowercase() in setOf("أنت", "انت", "إنت", "you", "أنا", "me")
+
     fun parse(text: String): Cmd? {
         if (isEmergency(text)) return Cmd.Emergency
         // before everything else: the button's own name can be a command ("وين زر رجوع")
         rest(words(text), "وين زر", "وين الزر بتاع", "وريني زر", "وريني وين زر", "وريني وين", "ورني وين", "اشر لي علي", "اشر علي", "where is the button", "point to")
             ?.let { r -> if (r.isNotBlank()) return Cmd.Point(r) }
+        featureOf(text, sure = true)?.let { return it }
         if (Fun.calc(text) != null) return Cmd.Calc(text)
         teachOf(text)?.let { return it }
         sudaneseSpecial(text)?.let { return it }
         val cmd = parseCore(text, false) ?: parseCore(text, true) ?: wanted(text)
+        if (cmd == null || cmd is Cmd.OpenApp || cmd is Cmd.OpenChat) featureOf(text, sure = false)?.let { return it }
         return when (cmd) {
             null -> null
             is Cmd.OpenApp -> trimTail(cmd.name).let { n -> deviceOf(n)?.let { Cmd.Home(it, true) } ?: Cmd.OpenApp(n) }
@@ -643,19 +733,6 @@ object Commands {
      * Sudanese ways of saying things that do not start with a command verb:
      * "ادي ابوي رنة" (call), "الشحن فاضل كم" (battery), "كتب لي رسالة لعلي قول ليهو…" (message).
      */
-    /** "الواتساب واليوتيوب", "يوتيوب و الساعة" -> the two names. A name that itself starts with و ("واتساب") stays whole. */
-    fun twoApps(w: List<String>): Pair<String, String>? {
-        for (i in 1 until w.size) {
-            val n = normalize(w[i])
-            if (n in setOf("و", "مع", "and", "with") && i + 1 < w.size) return w.take(i).joinToString(" ") to w.drop(i + 1).joinToString(" ")
-            if (n.startsWith("و") && n.length > 3) {
-                val second = (if (n in APP_ALIASES || n in WA_WORDS) w[i] else w[i].drop(1))
-                return w.take(i).joinToString(" ") to (listOf(second) + w.drop(i + 1)).joinToString(" ")
-            }
-        }
-        return null
-    }
-
     private fun sudaneseSpecial(text: String): Cmd? {
         val w = words(text).dropWhile { normalize(it) in FILLERS }
         if (w.isEmpty()) return null
@@ -828,12 +905,6 @@ object Commands {
             "send the last photo to", "send my last photo to")?.let { r -> Fun.voiceTarget(r).takeIf { it.isNotBlank() }?.let { return Cmd.SendPhoto(trimTail(it)) } }
         if (LifeLog.isQuestion(t)) return Cmd.AskMemory(t)
         rest(w, "اقرا رسايل", "اقرا لي رسايل", "اقرا رسائل", "رسايل")?.let { r -> if (r.isNotBlank() && words(r).size <= 3) return Cmd.AskMemory("رسايل $r") }
-        rest(w, "قسم الشاشه بين", "قسم الشاشه", "اقسم الشاشه بين", "اقسم الشاشه", "split the screen between", "split screen with", "split screen")
-            ?.let { r -> twoApps(words(r))?.let { return Cmd.Split(it.first, it.second) } }
-        if (normalize(w[0]) in setOf("افتح", "open")) {
-            val at = w.indexOfFirst { normalize(it) in setOf("جنب", "بجنب", "جمب", "بجانب", "beside") }
-            if (at in 2..w.size - 2) return Cmd.Split(w.subList(1, at).joinToString(" "), w.drop(at + 1).joinToString(" "))
-        }
         if (t in setOf("المحادثه الحيه", "محادثه حيه", "ابدا المحادثه", "ابدا محادثه", "اتكلم معاي", "اتكلم معي", "تكلم معاي", "خلينا نتكلم",
                 "عايز اتكلم معاك", "داير اتكلم معاك", "دردش معاي", "نتونس", "ونسني", "live talk", "talk to me")) return Cmd.Talk(true)
         if (t in setOf("اقفل المحادثه", "وقف المحادثه", "انهي المحادثه", "اقفل المحادثه الحيه", "end the conversation")) return Cmd.Talk(false)

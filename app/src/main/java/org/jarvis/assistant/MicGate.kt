@@ -22,6 +22,8 @@ class MicGate(
     private val androidSilenced: (session: Int) -> Boolean = { false },
     /** Tells a voice from noise; without it, loudness alone decides. */
     private val voice: VoiceDetector? = null,
+    /** The person spoke over Zol's voice. For the live conversation: the sound of that moment; empty otherwise. */
+    private val onBarge: (ByteArray) -> Unit = {},
 ) {
 
     companion object {
@@ -78,6 +80,11 @@ class MicGate(
     @Volatile var captureMode = false
     /** Gets every moment of sound while the microphone is open to the person (for the live conversation). */
     @Volatile var tap: ((ByteArray) -> Unit)? = null
+    /** Zol's voice is playing and may be interrupted: the microphone is then watched for the person's voice only. */
+    @Volatile var over: (() -> Boolean)? = null
+    val barge = BargeIn()
+    /** Someone's voice, not a noise (always true on a phone without the detector). */
+    val someone get() = voice?.speaking ?: true
     private var capture: Sound? = null
     private val voiceStart = VoiceStart()
     private var captureStart = 0L
@@ -181,11 +188,27 @@ class MicGate(
                     if (androidSilenced(r.audioSessionId)) { silenced = true; onSilenced() } else zeroSince = now
                 }
             } else { zeroSince = -1L; silenced = false }
-            if (voice != null && !(muted || now < quietUntil)) try {
+            val overVoice = (tap != null || capture == null) && sink == null && over?.invoke() == true
+            if (voice != null && (overVoice || !(muted || now < quietUntil))) try {
                 // a very quiet microphone is made louder for the detector too, or it misses half of what is said
                 voice.feed(if (gain > 1.5) buf.copyOf(n).also { SpeechGate.amplify(it, n, gain) } else buf, n)
             } catch (_: Throwable) {}
             if (!muted) tap?.invoke(buf.copyOf(n).also { SpeechGate.amplify(it, n, gain) })
+            if (overVoice) {
+                preRoll.add(buf, n)
+                if (barge.feed(heard, someone, now)) {
+                    if (tap != null) {
+                        val pre = preRoll.take().let { it.copyOfRange(maxOf(0, it.size - RATE * 2 * 6 / 10), it.size) }
+                        SpeechGate.amplify(pre, pre.size, gain)
+                        onBarge(pre)
+                    } else {
+                        onBarge(ByteArray(0))
+                        if (captureMode) sentence(now)               // the pipe of the other way takes the moment before by itself
+                    }
+                }
+                wasQuiet = true
+                continue
+            }
             val out = sink
             if (out != null) {
                 if (now > sinkUntil) { detach(); continue }
@@ -220,17 +243,20 @@ class MicGate(
             // a voice starts: the detector says so (noise does not count), or loudness alone when there is none
             val starts = if (voice != null) voiceStart.feed(voice.speaking, heard) else loudEnough
             if (starts) {
-                if (captureMode) {
-                    capture = Sound().also {
-                        val pre = preRoll.take()
-                        SpeechGate.amplify(pre, pre.size, gain)
-                        it.add(pre)
-                        onSentence(it)
-                    }
-                    captureStart = now
-                    quietSince = -1L
-                } else onSpeech()
+                if (captureMode) sentence(now) else onSpeech()
             }
         }
+    }
+
+    /** A sentence starts now; the moment before belongs to it. */
+    private fun sentence(now: Long) {
+        capture = Sound().also {
+            val pre = preRoll.take()
+            SpeechGate.amplify(pre, pre.size, gain)
+            it.add(pre)
+            onSentence(it)
+        }
+        captureStart = now
+        quietSince = -1L
     }
 }

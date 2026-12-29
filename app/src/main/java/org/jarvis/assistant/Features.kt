@@ -89,6 +89,43 @@ object Features {
         )),
     )
 
+    /** What else people call them. */
+    private val NAMES = mapOf(
+        "محادثة حية" to "المحادثة الحية|المحادثة|لايف", "بنك صوتك" to "بنك الصوت|بنك صوتي|بيك الصوت|بنك الاصوات", "لوحة الكلام" to "لوحة العبارات",
+        "الترجمة" to "المترجم|الترجمة الفورية", "الكلام مكتوب بخط كبير" to "الكلام المكتوب|كتابة الكلام|الخط الكبير|الكلام بخط كبير",
+        "التحكم بالراس" to "مؤشر الراس|الراس|التحكم بالرأس|حركة الراس", "التحكم بالعيون" to "العيون|الغمز|الغمزات|التحكم بالعين",
+        "الكتابة بالراس" to "كيبورد الراس", "الأرقام" to "ارقام الازرار", "الشاشة ما تقفل" to "الشاشة شغالة|خلي الشاشة شغالة",
+        "غمّق الشاشة" to "تغميق الشاشة|التغميق|تعتيم الشاشة", "التلفزيون بالواي فاي" to "التلفزيون|التحكم بالتلفزيون|ريموت التلفزيون",
+        "الكمبيوتر بالراس (بلوتوث)" to "الكمبيوتر|الماوس|التحكم بالكمبيوتر|الكمبيوتر بالراس", "المسبحة" to "السبحة|التسبيح",
+        "الاستماع" to "السمع", "اختبار المايك" to "تجربة المايك|فحص المايك|جرب المايك|اختبار الميكروفون", "نزّل الاستماع بدون نت" to "الاستماع بدون نت|الاستماع بدون انترنت",
+        "صوت زول" to "الصوت|صوتك|اختيار الصوت", "غيّر الصوت" to "تغيير الصوت", "معالج الإعداد" to "المعالج|الاعداد", "خلّي زول ما يقفل" to "عدم القفل|الحماية من القفل",
+        "تقرير مشكلة" to "التقرير|تقرير المشكلة|تقرير المشاكل|بلاغ", "زر زول في الشاشة الرئيسية" to "الويدجت|زر الشاشة الرئيسية|زر الشاشة",
+        "خلّي زول المساعد الأساسي" to "المساعد الاساسي", "علّم زول بالمشاهدة" to "التعليم بالمشاهدة|التعلم بالمشاهدة|المشاهدة", "دربني على لهجتك" to "التدريب|تدريب اللهجة",
+        "وصف لي الصورة" to "وصف الصور|وصف الصورة", "وين التلفون؟" to "لقي التلفون|صفارة التلفون", "اقرا الشاشة" to "قراية الشاشة|قراءة الشاشة",
+        "اقرا الإشعارات الجديدة" to "قراية الاشعارات|قراءة الاشعارات", "نوّمني على القرآن" to "النوم على القران|مؤقت النوم",
+    )
+
+    private val EMPTY = setOf("ميزه", "خاصيه", "وضع", "بتاع", "بتاعت", "بتاعه", "حق", "حقت", "زول", "يا", "لي", "دي", "ده", "دا", "هسي", "هسع")
+
+    private fun key(s: String): List<String> = Commands.normalize(s).split(' ').map { it.trim().removePrefix("ال") }.filter { it.isNotEmpty() && it !in EMPTY }
+
+    private fun near(a: String, b: String): Boolean = a == b || (a.length >= 4 && b.length >= 4 && Commands.distance(a, b) <= 1)
+
+    /** The feature with exactly this title. The lists come last, so a feature is preferred to the list it is in. */
+    fun titled(spoken: String): Tile? = key(spoken).let { k -> if (k.isEmpty()) null else ALL.sortedBy { it.sub.isNotEmpty() }.firstOrNull { key(it.title) == k } }
+
+    /** The feature a person means. [loose]: they said it is a feature, so the nearest name will do. */
+    fun find(spoken: String, loose: Boolean): Tile? {
+        titled(spoken)?.let { return it }
+        val k = key(spoken)
+        if (k.isEmpty()) return null
+        fun names(t: Tile) = (listOf(t.title) + NAMES[t.title].orEmpty().split('|')).map { key(it) }.filter { it.isNotEmpty() }
+        ALL.firstOrNull { t -> names(t).any { it == k } }?.let { return it }
+        if (!loose) return null
+        return ALL.map { t -> t to names(t).maxOf { n -> k.count { w -> n.any { near(w, it) } }.toDouble() / maxOf(n.size, k.size) } }
+            .filter { it.second >= 0.5 }.maxByOrNull { it.second }?.first
+    }
+
     /** Every tile, the ones inside the menus too. */
     val ALL get() = GROUPS.flatMap { it.tiles }.flatMap { listOf(it) + it.sub }
 }

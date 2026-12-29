@@ -80,7 +80,7 @@ class LiveTalkTest {
         val s = GeminiChat.Json.parse(LiveTalk.setup("m", "قل \"نعم\"\nوبس", "h")) as Map<*, *>
         val setup = s["setup"] as Map<*, *>
         val tools = ((setup["tools"] as List<*>)[0] as Map<*, *>)["functionDeclarations"] as List<*>
-        assertEquals(listOf("command", "look", "act", "point", "confirm", "end_talk"), tools.map { (it as Map<*, *>)["name"] })
+        assertEquals(listOf("command", "feature", "look", "act", "point", "confirm", "end_talk"), tools.map { (it as Map<*, *>)["name"] })
         assertTrue(tools.all { (it as Map<*, *>)["behavior"] == "BLOCKING" })
     }
 
@@ -107,7 +107,39 @@ class LiveTalkTest {
     /** The commands the model is told about must be ones Zol knows. */
     @Test fun theCommandsTaughtToTheModelWork() {
         for (c in listOf("افتح الواتساب", "اتصل ب احمد", "ارسل رساله ل احمد تقول جاي", "ارسل لاحمد واتساب تقول جاي", "رد بتمام", "منبه الساعه 7 30", "موقت 5 دقائق",
-            "ذكرني بالدوا الساعه 8", "ولع المروحه", "ولع الكشاف", "علي الصوت", "اقرا الاشعارات", "البطاريه", "كم الساعه", "قسم الشاشه بين الواتساب و يوتيوب", "الصلاه الجايه", "شغل سوره الكهف", "التقط صوره", "الرئيسيه", "ارجع"))
+            "ذكرني بالدوا الساعه 8", "ولع المروحه", "ولع الكشاف", "علي الصوت", "اقرا الاشعارات", "البطاريه", "كم الساعه", "الصلاه الجايه", "شغل سوره الكهف", "التقط صوره", "الرئيسيه", "ارجع"))
             assertEquals(c, 1, Commands.parseAll(c).size)
+    }
+
+    /** Zol works on something, the connection is renewed meanwhile: the answer must reach the model, or it waits for ever. */
+    @Test fun anAnswerIsNotLostWhenTheConnectionIsRenewed() {
+        val f = GeminiEarTest.Fake { c, m -> when {
+            m.contains("\"setup\"") && c == 1 -> listOf(ready, """{"sessionResumptionUpdate":{"newHandle":"H1","resumable":true}}""",
+                """{"toolCall":{"functionCalls":[{"id":"c1","name":"act","args":{"action":"home"}}]}}""", """{"goAway":{"timeLeft":"1s"}}""")
+            m.contains("\"setup\"") -> listOf(ready, """{"serverContent":{"outputTranscription":{"text":"رجعت"}}}""")
+            else -> emptyList() } }
+        val e = Seen(); val t = talk(f, e)
+        t.start("k", "s"); e.wait("tool act"); e.wait("said رجعت")
+        t.answer("c1", "act", "DID IT")
+        val end = System.nanoTime() + 3_000_000_000L
+        while (System.nanoTime() < end && f.seen.none { it.contains("DID IT") }) Thread.sleep(10)
+        t.stop()
+        val got = f.seen.first { it.contains("DID IT") }
+        assertTrue(got, got.contains("realtimeInput") && got.contains("act"))
+    }
+
+    @Test fun anotherModelIsToldWhatWasSaid() {
+        val f = GeminiEarTest.Fake { c, m -> when {
+            m.contains("\"setup\"") && c == 1 -> listOf(ready, """{"serverContent":{"inputTranscription":{"text":"افتح الواتساب"}}}""", """{"serverContent":{"turnComplete":true}}""", "CLOSEquota exceeded")
+            m.contains("\"setup\"") -> listOf(ready, """{"serverContent":{"outputTranscription":{"text":"معاك"}}}""")
+            else -> emptyList() } }
+        val e = Seen(); val t = talk(f, e); t.start("k", "s"); e.wait("said معاك"); t.stop()
+        assertTrue(f.seen.last { it.contains("\"setup\"") }.contains("افتح الواتساب"))
+    }
+
+    @Test fun stoppingTheWordsIsNotEndingTheTalk() {
+        assertTrue(LiveTalk.isFarewell("طيب، وقف المحادثة.")); assertTrue(LiveTalk.isFarewell("مع السلامة"))
+        assertFalse(LiveTalk.isFarewell("خلاص")); assertFalse(LiveTalk.isFarewell("وقف"))
+        assertTrue(LiveTalk.isGoodbye("طيب وقف المحادثة"))
     }
 }

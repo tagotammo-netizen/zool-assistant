@@ -102,6 +102,40 @@ class VoiceStart(private val minLevel: Double = 6.0) {
     fun again() { armed = true }
 }
 
+/**
+ * Tells the person's voice from Zol's own coming back from the speaker, so "وقف" is heard while Zol talks. It learns
+ * how loud Zol comes back; a voice clearly louder than that for a quarter of a second is the person.
+ */
+class BargeIn(private val minLevel: Double = 45.0, private val ratio: Double = 1.8, private val needMs: Long = 240, private val learnMs: Long = 500) {
+    private var echo = 0.0
+    private var most = 0.0                                 // the loudest moment of the voice that is being judged
+    private var began = -1L
+    private var last = 0L
+    private var over = 0L
+
+    /** One moment of sound while Zol talks. [voice]: the detector hears a voice, his or the person's. */
+    fun feed(level: Double, voice: Boolean, now: Long): Boolean {
+        if (began < 0 || now - last > 400) { began = now; over = 0L; most = 0.0 }
+        val step = (now - last).coerceIn(0, 60)
+        last = now
+        val loud = level > maxOf(minLevel, echo * ratio)
+        // the first moments only teach it, unless they are far louder than Zol has ever been
+        if (now - began < learnMs && !(echo > 0 && level > maxOf(minLevel, echo * ratio * 2))) { echo = maxOf(echo, level); return false }
+        if (loud && voice) { over += step; most = maxOf(most, level) }
+        else {
+            over = maxOf(0L, over - step / 2)
+            if (over == 0L) most = 0.0
+            if (level > echo) echo += (level - echo) * 0.1 else echo *= 0.9995
+        }
+        if (over < needMs) return false
+        over = 0L
+        return true
+    }
+
+    /** It was Zol himself or a noise: that loud is not the person. */
+    fun wrong() { echo = maxOf(echo, most.coerceAtMost(echo * 3 + 100)); most = 0.0 }
+}
+
 /** Keeps the last moments of sound, so the start of a sentence ("زول…") is not lost while a request opens. */
 class PreRoll(private val capacity: Int) {
     private val buf = ByteArray(capacity)

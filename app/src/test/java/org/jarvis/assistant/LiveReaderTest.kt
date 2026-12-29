@@ -58,10 +58,22 @@ class LiveReaderTest {
         assertFalse(LiveReader.keep("آخر رسالة: «جاي»")); assertFalse(LiveReader.keep("البطارية 80 في المية."))
     }
 
-    @Test fun twoAppsOnOneScreen() {
-        assertEquals(Cmd.Split("الواتساب", "اليوتيوب"), Commands.parse("قسم الشاشة بين الواتساب واليوتيوب"))
-        assertEquals(Cmd.Split("يوتيوب", "واتساب"), Commands.parse("قسم الشاشة يوتيوب واتساب"))
-        assertEquals(Cmd.Split("الساعة", "الإعدادات"), Commands.parse("افتح الساعة جنب الإعدادات"))
-        assertEquals(Cmd.OpenApp("الواتساب"), Commands.parse("افتح الواتساب"))
+    @Test fun aStoppedTextDoesNotKeepTheNextOneWaiting() {
+        val f = GeminiEarTest.Fake { _, m -> if (m.contains("\"setup\"")) listOf(ready) else if (m.contains("طويل")) voice("طويل").take(1) else voice("تمام") }
+        val r = reader(f); var why: Exception? = null
+        val t = kotlin.concurrent.thread { try { r.read("k", null, "نص طويل") } catch (e: Exception) { why = e } }
+        Thread.sleep(400); r.stop()
+        val at = System.nanoTime()
+        assertEquals("تمام", r.read("k", null, "تمام").words)
+        assertTrue("${(System.nanoTime() - at) / 1_000_000} ms", System.nanoTime() - at < 1_500_000_000L)
+        t.join(1_000); assertTrue("$why", why is LiveReader.Stopped)
+    }
+
+    @Test fun aLongTextIsReadInParts() {
+        val text = (1..40).joinToString(". ") { "الجملة رقم $it في الشاشة" } + " " + "كلمة ".repeat(80).trim()
+        val p = LiveReader.parts(text)
+        assertTrue(p.size > 3 && p.all { it.length <= 181 })
+        assertEquals(text.replace(Regex("\\s+"), " "), p.joinToString(" "))
+        assertEquals(listOf("نعم، تفضل."), LiveReader.parts("نعم، تفضل."))
     }
 }

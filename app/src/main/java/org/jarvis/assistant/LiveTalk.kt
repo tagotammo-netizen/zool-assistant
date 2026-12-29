@@ -33,6 +33,12 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
     @Volatile private var live = false
     @Volatile private var handle: String? = null
     private var model = 0
+    @Volatile private var line = 0                          // which connection this is
+    private val askedOn = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val owed = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    private val told = ArrayDeque<String>()                 // the last things said, for a model that was not there
+    private val turnHeard = StringBuilder()
+    private val turnSaid = StringBuilder()
 
     /** [voice]: one of Google's voices, or null for its usual one. */
     fun start(key: String, system: String, voice: String? = null) {
@@ -52,7 +58,13 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
     fun text(t: String) { if (live) out.offer("""{"realtimeInput":{"text":${GeminiChat.q(t)}}}""") }
 
     fun answer(id: String, name: String, result: String) {
-        if (live) out.offer("""{"toolResponse":{"functionResponses":[{"id":${GeminiChat.q(id)},"name":${GeminiChat.q(name)},"response":{"result":${GeminiChat.q(result)}}}]}}""")
+        // the connection was renewed while Zol worked: the new one did not ask, so it is told in words, or it would wait for ever
+        if (!live || askedOn.remove(id)?.let { it != line } == true) {
+            val words = "[From Zol on the phone, not from the person] The result of \"$name\", which you asked for before: $result"
+            if (live) text(words) else owed.add(words)
+            return
+        }
+        out.offer("""{"toolResponse":{"functionResponses":[{"id":${GeminiChat.q(id)},"name":${GeminiChat.q(name)},"response":{"result":${GeminiChat.q(result)}}}]}}""")
     }
 
     private fun run(key: String, system: String, voice: String?) {
@@ -61,10 +73,11 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
         while (!closed) {
             var lived = false
             try {
+                if (!first && handle == null) keepTurn()
                 val w = GeminiEar.Ws.open(host, port, GeminiEar.PATH + key, tls)
                 ws = w
                 if (closed) { w.close(); return }
-                w.send(setup(MODELS[model], system, handle, voice))
+                w.send(setup(MODELS[model], if (first || handle != null) system else system + recap(), handle, voice))
                 val until = System.nanoTime() + 12_000_000_000L
                 while (true) {
                     val m = w.receive(12_000) ?: throw IOException("setup")
@@ -73,7 +86,9 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
                 }
                 lived = true
                 out.clear()
+                line++
                 live = true
+                while (true) text(owed.poll() ?: break)
                 val sender = Thread({ send(w) }, "zol-talk-out").also { it.start() }
                 if (first) { first = false; events.ready() }
                 try { read(w) } finally { live = false; out.offer(""); w.close(); sender.join(500) }
@@ -93,6 +108,15 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
             }
         }
     }
+
+    private fun keepTurn() {
+        if (turnHeard.isNotBlank()) told.addLast("Person: " + turnHeard.toString().trim().take(300))
+        if (turnSaid.isNotBlank()) told.addLast("You: " + turnSaid.toString().trim().take(300))
+        turnHeard.clear(); turnSaid.clear()
+        while (told.size > 12) told.removeFirst()
+    }
+
+    private fun recap() = if (told.isEmpty()) "" else "\nThe conversation already began. Go on from here, do not greet again:\n" + told.joinToString("\n")
 
     private fun send(w: GeminiEar.Ws) {
         try {
@@ -114,16 +138,18 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
                 val c = f as? Map<*, *> ?: return@forEach
                 val args = (c["args"] as? Map<*, *>).orEmpty().entries.associate { (k, v) ->
                     k.toString() to if (v is Double && v == Math.rint(v)) v.toLong().toString() else v?.toString().orEmpty() }
+                askedOn[c["id"]?.toString().orEmpty()] = line
                 events.tool(c["id"]?.toString().orEmpty(), c["name"]?.toString().orEmpty(), args)
             }
             (m["serverContent"] as? Map<*, *>)?.let { s ->
                 if (s["interrupted"] == true) events.interrupted()
-                ((s["inputTranscription"] as? Map<*, *>)?.get("text") as? String)?.takeIf { it.isNotEmpty() }?.let { events.heard(it) }
-                ((s["outputTranscription"] as? Map<*, *>)?.get("text") as? String)?.takeIf { it.isNotEmpty() }?.let { events.said(it) }
+                ((s["inputTranscription"] as? Map<*, *>)?.get("text") as? String)?.takeIf { it.isNotEmpty() }?.let { turnHeard.append(it); events.heard(it) }
+                ((s["outputTranscription"] as? Map<*, *>)?.get("text") as? String)?.takeIf { it.isNotEmpty() }?.let { turnSaid.append(it); events.said(it) }
                 ((s["modelTurn"] as? Map<*, *>)?.get("parts") as? List<*>)?.forEach { p ->
                     val d = (p as? Map<*, *>)?.get("inlineData") as? Map<*, *> ?: return@forEach
                     if (d["mimeType"].toString().startsWith("audio/")) (d["data"] as? String)?.let { events.voice(Base64.getDecoder().decode(it)) }
                 }
+                if (s["turnComplete"] == true) keepTurn()
                 if (s["turnComplete"] == true) events.turnOver()
             }
             if (m.containsKey("goAway")) return
@@ -145,7 +171,10 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
             tool("command", "Do one everyday thing at once with Zol's own command, in Arabic. This is the fastest way: always prefer it to pressing buttons. " +
                 "Forms: افتح <app> | اتصل ب <name> | ارسل رساله ل <name> تقول <text> | ارسل ل<name> واتساب تقول <text> | رد ب<text> | منبه الساعه <h> <m> | " +
                 "موقت <n> دقائق | ذكرني ب<text> الساعه <h> | ولع <device> | طفي <device> | ولع الكشاف | علي الصوت | وطي الصوت | اقرا الاشعارات | البطاريه | كم الساعه | " +
-                "قسم الشاشه بين <app> و <app> | الصلاه الجايه | شغل سوره <name> | التقط صوره | الرئيسيه | ارجع", "text" to "the command", need = listOf("text")),
+                "الصلاه الجايه | شغل سوره <name> | التقط صوره | الرئيسيه | ارجع", "text" to "the command", need = listOf("text")),
+            tool("feature", "Turn one of Zol's own features on or off, or open it. Use it whenever they name a feature or say ميزة. Names: " +
+                Features.ALL.filter { it.command != "ساعدوني" }.joinToString(" | ") { it.title } + " | كل الميزات (opens the list)",
+                "name" to "the feature's name from the list", "state" to "on or off", need = listOf("name", "state")),
             tool("look", "See the screen now: the app in front, a numbered list of what is on it, and a picture. Call it before you answer anything about the screen; it changes by itself."),
             tool("act", "One step on the screen, using a number from the newest list. Gives back what changed and the new list.",
                 "action" to "tap, type, scroll, back, home, open or wait", "n" to "the element's number, for tap and type",
@@ -179,8 +208,12 @@ class LiveTalk(private val events: Events, private val host: String = "generativ
             }
         }
 
+        /** The conversation itself is to end, not only what is being said now. */
+        fun isFarewell(said: String): Boolean = Commands.normalize(said).let { n -> ("محادثه" in n && listOf("اقفل", "وقف", "انهي", "خلاص", "قفل").any { it in n }) || "مع السلامه" in n || "goodbye" in n } &&
+            said.trim().split(Regex("\\s+")).size <= 6
+
         /** Words that end the conversation by themselves, whatever the model makes of them. */
         fun isGoodbye(said: String): Boolean = Commands.normalize(said).replace(Regex("[^\\p{L} ]"), "").trim().removePrefix("يا ").removePrefix("زول ").trim() in
-            setOf("خلاص", "وقف", "كفايه", "مع السلامه", "باي", "اقفل المحادثه", "وقف المحادثه", "انهي المحادثه", "stop", "bye", "goodbye")
+            setOf("خلاص", "وقف", "كفايه", "مع السلامه", "باي", "اقفل المحادثه", "وقف المحادثه", "انهي المحادثه", "stop", "bye", "goodbye") || isFarewell(said)
     }
 }

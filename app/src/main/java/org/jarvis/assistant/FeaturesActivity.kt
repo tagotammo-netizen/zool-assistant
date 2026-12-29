@@ -37,7 +37,19 @@ class FeaturesActivity : AppCompatActivity() {
         }
         scroll.addView(list)
         setContentView(scroll)
+        pressAsked(intent)
     }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); pressAsked(intent) }
+
+    /** Opened by voice for one feature: the same as pressing its button. */
+    private fun pressAsked(intent: Intent?) {
+        val title = intent?.getStringExtra(EXTRA_PRESS) ?: return
+        intent.removeExtra(EXTRA_PRESS)
+        Features.ALL.firstOrNull { it.title == title }?.let { tile -> list.post { if (!isFinishing) press(tile) } }
+    }
+
+    companion object { const val EXTRA_PRESS = "press" }
 
     override fun onResume() {
         super.onResume()

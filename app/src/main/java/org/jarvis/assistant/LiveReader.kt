@@ -22,14 +22,27 @@ class LiveReader(private val mayUseFirst: () -> Boolean = { true }, private val 
     private var model = 0
     private var firstRestsUntil = 0L                       // its free sessions are used up: asked again in an hour
 
+    /** It was stopped by [stop]: nothing is wrong. */
+    class Stopped : IOException("stopped")
+    private val stops = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Whatever is being read, or waits to be, is dropped: the next sentence must not wait for it. */
+    fun stop() { stops.incrementAndGet() }
+
     /** Blocking: never on the main thread. [onSound] gets the voice as it comes. */
-    @Synchronized
     fun read(key: String, voice: String?, text: String, onSound: (ByteArray) -> Unit = {}): Read {
+        val mine = stops.get()
+        return synchronized(this) { reading(key, voice, text, mine, onSound) }
+    }
+
+    private fun reading(key: String, voice: String?, text: String, mine: Int, onSound: (ByteArray) -> Unit): Read {
         while (true) {
+            if (stops.get() != mine) throw Stopped()
             val fresh = ws == null
             var heard = false
             try {
-                return once(key, voice, text) { heard = true; onSound(it) }
+                return once(key, voice, text, mine) { heard = true; onSound(it) }
+            } catch (e: Stopped) { throw e
             } catch (e: IOException) {
                 close()
                 if (heard) throw e                             // never say the beginning twice
@@ -71,15 +84,25 @@ class LiveReader(private val mayUseFirst: () -> Boolean = { true }, private val 
         }
     }
 
-    private fun once(key: String, voice: String?, text: String, onSound: (ByteArray) -> Unit): Read {
+    private fun once(key: String, voice: String?, text: String, mine: Int, onSound: (ByteArray) -> Unit): Read {
         val w = session(key, voice)
         turns++
         while (w.receive(1) != null) {}
         w.send("""{"clientContent":{"turns":[{"role":"user","parts":[{"text":${GeminiChat.q("<read>$text</read>")}}]}],"turnComplete":true}}""")
         val sound = ByteArrayOutputStream()
         val words = StringBuilder()
+        var last = System.nanoTime()
+        var stopped = 0L
         while (true) {
-            val raw = w.receive(if (sound.size() == 0) 8_000 else 5_000) ?: throw IOException("no answer")
+            if (stopped == 0L && stops.get() != mine) stopped = System.nanoTime()
+            // the rest of a stopped sentence is thrown away; when it is long, so is the connection
+            if (stopped != 0L && System.nanoTime() - stopped > 700_000_000L) { close(); throw Stopped() }
+            val raw = w.receive(150)
+            if (raw == null) {
+                if (System.nanoTime() - last > (if (sound.size() == 0) 8 else 5) * 1_000_000_000L) throw IOException("no answer")
+                continue
+            }
+            last = System.nanoTime()
             val m = GeminiChat.Json.parse(raw) as? Map<*, *> ?: continue
             val s = m["serverContent"] as? Map<*, *>
             if (s != null) {
@@ -87,12 +110,13 @@ class LiveReader(private val mayUseFirst: () -> Boolean = { true }, private val 
                 ((s["modelTurn"] as? Map<*, *>)?.get("parts") as? List<*>)?.forEach { p ->
                     val d = (p as? Map<*, *>)?.get("inlineData") as? Map<*, *> ?: return@forEach
                     val pcm = Base64.getDecoder().decode(d["data"] as? String ?: return@forEach)
-                    sound.write(pcm); onSound(pcm)
+                    sound.write(pcm); if (stops.get() == mine) onSound(pcm)
                 }
                 if (s["turnComplete"] == true) break
             }
             if (m.containsKey("goAway")) turns = 1_000             // a new connection for the next sentence
         }
+        if (stops.get() != mine) throw Stopped()
         if (sound.size() == 0) throw IOException("no sound")
         return Read(sound.toByteArray(), words.toString().trim(), model == 0)
     }
@@ -124,6 +148,19 @@ class LiveReader(private val mayUseFirst: () -> Boolean = { true }, private val 
             if (want.isEmpty()) return true
             fun same(a: String, b: String) = a == b || (a.length >= 4 && b.length >= 4 && (a.take(4) == b.take(4) || a.takeLast(4) == b.takeLast(4)))
             return want.count { w -> got.any { same(w, it) } } >= want.size * 0.65
+        }
+
+        /** A long text in parts of a few sentences: the first is heard sooner, and a stop leaves the rest unread. */
+        fun parts(text: String, most: Int = 180): List<String> {
+            val out = ArrayList<String>()
+            var cur = ""
+            for (piece in text.split(Regex("(?<=[.!?؟،\\n])\\s+")).flatMap { p -> if (p.length <= most) listOf(p) else p.split(' ').fold(ArrayList<String>()) { l, w ->
+                if (l.isNotEmpty() && l.last().length + w.length < most) l[l.size - 1] = l.last() + " " + w else l.add(w); l } }) {
+                if (cur.isNotEmpty() && cur.length + piece.length >= most) { out.add(cur); cur = "" }
+                cur = if (cur.isEmpty()) piece else "$cur $piece"
+            }
+            if (cur.isNotBlank()) out.add(cur)
+            return out
         }
 
         /** Worth keeping on the phone: short, said again and again, and nobody's message or number in it. */

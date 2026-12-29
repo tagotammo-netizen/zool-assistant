@@ -43,7 +43,7 @@ class JarvisNotifications : NotificationListenerService() {
         }
         if (sbn.isOngoing) return
         if (n.category != Notification.CATEGORY_MESSAGE && sbn.packageName !in messagingApps) return
-        if (text.isEmpty()) return
+        if (text.isEmpty() || Commands.isSelf(title)) return          // what the person wrote themselves
         val line = text.take(160)
         val now = System.currentTimeMillis()
         if (line == lastText && now - lastAt < 4_000) return          // the same message updated again

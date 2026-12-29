@@ -197,7 +197,7 @@ class PhoneTest {
         assertTrue(JarvisService.instance!!.warmVoiceOn())
         say("كم الساعة", 12_000)
         healthy("voice")
-        assertNotEquals("بتكلم… استنى لمن أخلص", JarvisService.instance!!.hearing())
+        assertNotEquals("بتكلم… قول «وقف» لو داير أسكت", JarvisService.instance!!.hearing())
         prefs.edit().remove("gemini_key").remove("ai_gemini").commit()
     }
 
@@ -209,11 +209,7 @@ class PhoneTest {
         prefs.edit().remove("gemini_key").commit()
     }
 
-    @Test fun h5_twoAppsAndTheAssistantButton() {
-        val said = say("قسم الشاشة بين الإعدادات والساعة", 9_500)
-        healthy("split screen")
-        assertTrue("$said", said.any { it.contains("الاتنين") || it.contains("ما قبل") || it.contains("لم أجد") })
-        android.util.Log.i("ZolTest", "split: $said")
+    @Test fun h5_theAssistantButton() {
         app.startActivity(Intent(Intent.ACTION_ASSIST).setPackage(app.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         SystemClock.sleep(2_500)
         healthy("assistant")
@@ -236,6 +232,105 @@ class PhoneTest {
         shot("9-arrow")
         SystemClock.sleep(9_000)
         assertTrue("it goes away", yellow() < before + 500)
+    }
+
+    /** Google's part, played by the test on the phone itself: [script] gets each message and gives the answers. */
+    private class Google(val script: (String) -> List<String>) {
+        val server = java.net.ServerSocket(0)
+        val seen: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
+        @Volatile private var out: java.io.OutputStream? = null
+        init {
+            kotlin.concurrent.thread(isDaemon = true) {
+                while (true) {
+                    val s = try { server.accept() } catch (_: Exception) { return@thread }
+                    val input = java.io.DataInputStream(s.getInputStream()); val o = s.getOutputStream()
+                    try {
+                        val head = StringBuilder()
+                        while (!head.endsWith("\r\n\r\n")) head.append(input.read().toChar())
+                        o.write("HTTP/1.1 101 Switching Protocols\r\n\r\n".toByteArray()); out = o
+                        while (true) {
+                            input.readUnsignedByte()
+                            var n = (input.readUnsignedByte() and 0x7F).toLong()
+                            if (n == 126L) n = input.readUnsignedShort().toLong() else if (n == 127L) n = input.readLong()
+                            val mask = ByteArray(4).also { input.readFully(it) }
+                            val d = ByteArray(n.toInt()).also { input.readFully(it) }
+                            for (i in d.indices) d[i] = (d[i].toInt() xor mask[i % 4].toInt()).toByte()
+                            val text = String(d)
+                            if ("realtimeInput" !in text || "\"text\"" in text) seen.add(text)
+                            script(text).forEach { send(it) }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        @Synchronized fun send(m: String) {
+            val b = m.toByteArray(); val o = out ?: return
+            o.write(0x82)
+            if (b.size < 126) o.write(b.size) else if (b.size < 65536) { o.write(126); o.write(b.size shr 8); o.write(b.size and 0xFF) }
+            else { o.write(127); for (i in 7 downTo 0) o.write((b.size.toLong() shr (8 * i)).toInt() and 0xFF) }
+            o.write(b); o.flush()
+        }
+        private var id = 0
+        fun ask(tool: String, args: String): String { val c = "c${++id}"; send("""{"toolCall":{"functionCalls":[{"id":"$c","name":"$tool","args":$args}]}}"""); return c }
+        fun heard(words: String) = send("""{"serverContent":{"inputTranscription":{"text":"$words"}}}""")
+    }
+
+    /** A whole conversation: many orders one after another, features by name, "وقف" and then going on. */
+    @Test fun h7_aLongConversation() {
+        val g = Google { if ("\"setup\"" in it) listOf("""{"setupComplete":{}}""") else emptyList() }
+        JarvisService.testServer = g.server.localPort
+        prefs.edit().putString("gemini_key", "AIzaSyTestTestTestTestTestTestTestTestT").putBoolean("ai_gemini", true).putBoolean("ai_screen", true).commit()
+        val service = JarvisService.instance!!
+        open(FeaturesActivity::class.java); SystemClock.sleep(800)
+        say("المحادثة الحية", 500)
+        wait("It did not begin", 20_000) { history().any { it.contains("بدت") } }
+        fun answer(id: String): String { wait("No answer to $id", 20_000) { g.seen.any { "toolResponse" in it && "\"$id\"" in it } }; return g.seen.first { "toolResponse" in it && "\"$id\"" in it } }
+        for (c in listOf("كم الساعه", "البطاريه", "الرئيسيه", "كم الساعه", "ارجع", "البطاريه", "الصلاه الجايه")) {
+            val r = answer(g.ask("command", """{"text":"$c"}""")); assertTrue("$c: $r", "This was done" in r)
+        }
+        open(FeaturesActivity::class.java); SystemClock.sleep(800)
+        repeat(3) { assertTrue("App in front" in answer(g.ask("look", "{}"))) }
+        for (a in listOf("scroll", "scroll", "home", "back")) { val r = answer(g.ask("act", """{"action":"$a","direction":"down"}""")); assertTrue(r, "On the screen" in r || "NOT DONE" in r) }
+        assertTrue("done" in answer(g.ask("feature", """{"name":"الأرقام","state":"on"}""")))
+        assertTrue("done" in answer(g.ask("feature", """{"name":"الارقام","state":"off"}""")))
+        shot("10-conversation")
+        assertTrue("data, not instructions" in answer(g.ask("command", """{"text":"اقرا الشاشه"}""")))
+        // it reads for ten seconds; "وقف" silences it and the conversation stays
+        val second = java.util.Base64.getEncoder().encodeToString(ByteArray(48_000))
+        repeat(10) { g.send("""{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"$second"}}]}}}""") }
+        wait("It does not talk", 5_000) { service.hearing()?.contains("بتكلم") == true }
+        g.heard("وقف")
+        wait("It did not stop", 1_500) { service.hearing()?.contains("بتكلم") != true }
+        assertTrue("المحادثة" in service.running())
+        assertTrue("goes on after a stop", "This was done" in answer(g.ask("command", """{"text":"كم الساعه"}""")))
+        SystemClock.sleep(8_500)
+        g.heard("طيب وقف المحادثة")
+        wait("It did not end", 5_000) { "المحادثة" !in service.running() }
+        JarvisService.testServer = null
+        prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").commit()
+        healthy("a long conversation")
+    }
+
+    /** Reading the screen stops at a word, and Zol is ready at once. */
+    @Test fun h8_readingStops() {
+        open(FeaturesActivity::class.java); SystemClock.sleep(800)
+        say("اقرا الشاشة", 1_500)
+        assertTrue("القراية" in JarvisService.instance!!.running())
+        say("وقف", 600)
+        assertFalse("${JarvisService.instance!!.running()}", "القراية" in JarvisService.instance!!.running())
+        assertTrue("${say("كم الساعة")}", history().any { it.contains("الساعة") })
+        healthy("reading")
+    }
+
+    /** Features by their names, the ones that need a screen too. */
+    @Test fun h9_featuresByVoice() {
+        for (c in listOf("شغل ميزة الأرقام", "وقف الأرقام", "شغل ميزة لوحة الكلام", "اقفل لوحة الكلام", "شغل المسبحة", "وقف المسبحة", "افتح بنك الصوت", "افتح التقرير", "افتح الميزات")) {
+            val said = say(c, 1_300)
+            healthy(c)
+            assertFalse("$c: $said", said.any { it.contains("لم أجد تطبيق") || it.contains("لم أفهم") || it.contains("أفكر") })
+        }
+        assertEquals(app.packageName, front())
+        say("وقف كل حاجة")
     }
 
     @Test fun i_keyBoxAndOtherScreensOpen() {
