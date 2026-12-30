@@ -402,6 +402,36 @@ class PhoneTest {
         assertTrue("${say("رقم اثنين")}", history().none { it.contains("Done") || it.contains("There is no") })
     }
 
+    /** The ringtone is low only for the question. It is loud again while the phone still rings, and after a crash. */
+    @Test fun h785_theRingtoneComesBack() {
+        val s = JarvisService.instance!!
+        val audio = app.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        val ringer = android.media.AudioManager.STREAM_RING
+        fun level() = audio.getStreamVolume(ringer)
+        val first = level()
+        sh("cmd notification set_dnd off"); audio.setStreamVolume(ringer, 5, 0); SystemClock.sleep(300)
+        assertEquals(5, level())
+        try {
+            JarvisService.testRinging = true
+            s.ringing("com.whatsapp", "نفوه", emptyList()); val began = SystemClock.elapsedRealtime()
+            wait("It never went low", 2_000) { level() == 1 }
+            wait("The ringtone stayed low: ${level()}", 14_000) { level() == 5 }
+            android.util.Log.i("ZolTest", "ring back after ${SystemClock.elapsedRealtime() - began} ms")
+            // still the same call: its notification is renewed, and the ringtone is left alone
+            repeat(8) { s.ringing("com.whatsapp", "نفوه", emptyList()); SystemClock.sleep(500); assertEquals(5, level()) }
+            JarvisService.testRinging = false; SystemClock.sleep(2_500); assertEquals(5, level())
+
+            // the caller gives up during the question
+            JarvisService.testRinging = true; s.ringing("com.whatsapp", "نفوه", emptyList()); wait("Not low", 2_000) { level() == 1 }
+            JarvisService.testRinging = false; wait("Low after the call", 4_000) { level() == 5 }
+
+            // the person turns it down themselves: theirs stays
+            JarvisService.testRinging = true; s.ringing("com.whatsapp", "نفوه", emptyList()); wait("Not low", 2_000) { level() == 1 }
+            audio.setStreamVolume(ringer, 3, 0); JarvisService.testRinging = false; SystemClock.sleep(3_000); assertEquals(3, level())
+        } finally { JarvisService.testRinging = false; SystemClock.sleep(1_500); audio.setStreamVolume(ringer, first, 0) }
+        healthy("the ringtone")
+    }
+
     /** A song plays on the phone while Zol listens: he notices, stays well, and the commands for it do no harm. */
     @Test fun h79_overASong() {
         val s = JarvisService.instance!!

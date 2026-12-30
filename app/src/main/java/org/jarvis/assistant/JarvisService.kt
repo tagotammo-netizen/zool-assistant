@@ -98,6 +98,9 @@ class JarvisService : AccessibilityService() {
         /** For the tests on a phone: a stand-in for Google on this port of the phone itself. */
         internal var testServer: Int? = null
         internal var testChat: Int? = null
+        internal var testRinging = false
+        private const val RING_BREATH_MS = 3_500L                // time to say "رد" before the ringtone is loud again
+        private const val RING_QUIET_MAX_MS = 12_000L
         var onLog: ((String) -> Unit)? = null
         val history = ArrayList<String>()
         private const val CHANNEL = "jarvis_listening"
@@ -211,6 +214,7 @@ class JarvisService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        ringUp()                                          // stopped in the middle of a call: the ringtone was left low
         Commands.setWake(prefs.getString("wake_word", "زول"))
         usePrayerPlace()
         cleanLessons()
@@ -341,6 +345,7 @@ class JarvisService : AccessibilityService() {
     }
 
     private fun shutdown() {
+        ringOver()
         dog.removeCallbacksAndMessages(null)
         listening = false
         endTalk("")
@@ -1610,7 +1615,7 @@ class JarvisService : AccessibilityService() {
     private class Ring(val pkg: String, val who: String, val actions: List<Notification.Action>, val since: Long) {
         var asked = 1
         var openedMic = false                             // listening was off: it is on only for this answer
-        var volume = -1                                   // the ringtone's own loudness, given back afterwards
+        var quiet = false                                 // the ringtone is low for the question; only for these first moments
     }
     @Volatile private var ring: Ring? = null
 
@@ -1624,12 +1629,7 @@ class JarvisService : AccessibilityService() {
             val r = Ring(pkg, who, actions, SystemClock.elapsedRealtime())
             ring = r
             main.postDelayed(ringTick, 1_000)
-            val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-            // the ringtone goes down, or neither the question nor the answer is heard
-            try {
-                val now = audio.getStreamVolume(AudioManager.STREAM_RING)
-                if (now > 1) { audio.setStreamVolume(AudioManager.STREAM_RING, 1, 0); r.volume = now }
-            } catch (_: Exception) {}
+            ringDown(r)
             arabic = true
             val question = t("$who متصل بيك. أرد ولا أرفض؟", "$who is calling. Answer or reject?")
             talk?.let { s ->
@@ -1645,10 +1645,50 @@ class JarvisService : AccessibilityService() {
         }
     }
 
+    /**
+     * The ringtone goes low only while Zol says who is calling and for a breath after it, then rings as loud as it did:
+     * a person who does not hear the phone misses the call. What it was is written down first, so that it comes back even if Zol dies in between.
+     */
+    private fun ringDown(r: Ring) {
+        ringUp()                                          // never take an already lowered ring for the real one
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        try {
+            val now = audio.getStreamVolume(AudioManager.STREAM_RING)
+            val low = maxOf(1, now / 4)
+            if (now > low && prefs.edit().putString("ring_was", "$now,$low").commit()) { r.quiet = true; audio.setStreamVolume(AudioManager.STREAM_RING, low, 0) }
+        } catch (_: Exception) {}
+        var silentSince = 0L
+        val watch = object : Runnable {
+            override fun run() {
+                if (ring !== r || !r.quiet) return
+                val now = SystemClock.elapsedRealtime()
+                if (speaking()) silentSince = 0L else if (silentSince == 0L) silentSince = now
+                val said = now - r.since > 2_500 && silentSince != 0L && now - silentSince >= RING_BREATH_MS
+                if (said || now - r.since > RING_QUIET_MAX_MS) { r.quiet = false; ringUp() } else main.postDelayed(this, 250)
+            }
+        }
+        main.postDelayed(watch, 250)
+    }
+
+    /** The ringtone back as it was, unless the person moved it themselves meanwhile. */
+    private fun ringUp() {
+        val (was, low) = prefs.getString("ring_was", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 2 } ?: return
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        try {
+            if (audio.getStreamVolume(AudioManager.STREAM_RING) == low) {
+                audio.setStreamVolume(AudioManager.STREAM_RING, was, 0)
+                val now = audio.getStreamVolume(AudioManager.STREAM_RING)
+                log("صوت الرنين رجع: $now من $was")
+                if (now != was) return                    // refused: tried again when the ringing ends, or when Zol starts
+            }
+            prefs.edit().remove("ring_was").apply()
+        } catch (_: Exception) {}
+    }
+
     private val ringTick = object : Runnable {
         override fun run() {
             val r = ring ?: return
-            val still = (getSystemService(AUDIO_SERVICE) as AudioManager).mode == AudioManager.MODE_RINGTONE
+            val still = (getSystemService(AUDIO_SERVICE) as AudioManager).mode == AudioManager.MODE_RINGTONE || testRinging
             if (!still || SystemClock.elapsedRealtime() - r.since > 60_000) { ringOver(); return }
             main.postDelayed(this, 1_000)
         }
@@ -1659,7 +1699,8 @@ class JarvisService : AccessibilityService() {
         val r = ring ?: return
         ring = null
         main.removeCallbacks(ringTick)
-        if (r.volume >= 0) try { (getSystemService(AUDIO_SERVICE) as AudioManager).setStreamVolume(AudioManager.STREAM_RING, r.volume, 0) } catch (_: Exception) {}
+        r.quiet = false
+        ringUp()
         if (r.openedMic && listening) stopListening(false)
     }
 
@@ -1671,8 +1712,8 @@ class JarvisService : AccessibilityService() {
         val heard = list.firstOrNull().orEmpty()
         if (yes == null) {
             if (heard.isBlank() || Commands.stripWake(heard)?.let { Commands.parse(it) } != null) return false
-            // said something else: asked once more, never guessed
-            if (r.asked < 2 && !ownVoice.isEcho(heard, SystemClock.elapsedRealtime())) { r.asked++; log("سمعت: $heard"); respond(t("أرد ولا أرفض؟", "Answer or reject?")) } else resume(200)
+            // said something else: asked once more, never guessed; and not over the loud ringtone, which is heard as words too
+            if (r.quiet && r.asked < 2 && !ownVoice.isEcho(heard, SystemClock.elapsedRealtime())) { r.asked++; log("سمعت: $heard"); respond(t("أرد ولا أرفض؟", "Answer or reject?")) } else resume(200)
             return true
         }
         log("سمعت: $heard")
