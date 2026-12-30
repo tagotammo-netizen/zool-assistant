@@ -4393,7 +4393,7 @@ class JarvisService : AccessibilityService() {
         agentLabels = order.map { labels[it] }
         agentMarks = order.map { marks[it] }
         agentNameless = nameless
-        if (hidden) agentNote = (agentNote + " Parts of this screen are private and are not shown to you: only the user may use them.").trim()
+        if (hidden) agentNote = (agentNote + " This screen is private, so nothing on it is shown to you. You may only leave it (back, home, open an app), or finish and tell the user to press what they need themselves, for example: اضغط على متابعة.").trim()
         if (secret) agentNote = (agentNote + " There is a password field on this screen: only the user may fill it.").trim()
         return items
     }
@@ -6836,7 +6836,7 @@ class JarvisService : AccessibilityService() {
     /** Every node of the app on screen (breadth first), at most [limit] of them. */
     private fun screenNodes(limit: Int = 5000): List<AccessibilityNodeInfo> = walkScreen(limit, false).first
 
-    /** The same without what is private, and whether something private is there. All that stands inside a private box is private, marked or not. */
+    /** For a cloud model: nothing at all from a screen that has something private on it (an app marks a button and leaves the name beside it unmarked). */
     private fun cloudNodes(limit: Int = 2500): Pair<List<AccessibilityNodeInfo>, Boolean> = walkScreen(limit, true)
 
     private fun walkScreen(limit: Int, forCloud: Boolean): Pair<List<AccessibilityNodeInfo>, Boolean> {
@@ -6853,7 +6853,7 @@ class JarvisService : AccessibilityService() {
             out.add(node)
             for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
         }
-        return out to hidden
+        return (if (forCloud && hidden) emptyList() else out) to hidden
     }
 
     private fun nameOf(node: AccessibilityNodeInfo) =
