@@ -19,6 +19,9 @@ Phone and PC, no subscriptions, most features work offline.
 - يتعلم من أخطائه: جمل غير مفهومة تُعلَّم مرة واحدة، وتدريب على صوتك.
 - التحكم بالرأس عبر الكاميرا الأمامية، مع كيبورد عربي كبير يُكتب بالراس واقتراحات كلمات تتعلّم من كتابتك.
 - مواقيت الصلاة بدون إنترنت، تلاوة القرآن (العفاسي، عبد الباسط، نورين محمد صديق)، أذكار الصباح والمسا، واتجاه القبلة بالبوصلة.
+- محادثة حية (Gemini Live): كلام عادي بلا كلمة نداء، يرى الشاشة وينفّذ، ويسأل قبل الإرسال والدفع.
+- أوضاع الهاتف بالصوت: الصامت والاهتزاز وعدم الإزعاج والواي فاي والبلوتوث والطيران والوضع الداكن، والخريطة والمتجر والنسخ واللصق.
+- يعلن المتصل ويسأل «أرد ولا أرفض؟»، ولا يستمع أثناء المكالمة.
 - لوحة كلام (AAC) للعبارات اليومية، والتحكم بزر أو زرّين (Switch Access).
 - الأمان: كشف السقوط، السؤال بعد ساعات بلا حركة، وأوامر المرافق من بعيد عبر ntfy.
 - يعمل مع النت الضعيف: استماع بدون نت، سور منزّلة، والواتساب يتحول إلى SMS.
@@ -32,11 +35,11 @@ Phone and PC, no subscriptions, most features work offline.
 
 ## التثبيت | Install
 
-1. افتح مجلد `jarvis-android` في Android Studio، اضغط **Sync** ثم **Run ▶** على هاتفك.
+1. افتح المجلد في Android Studio، اضغط **Sync** ثم **Run ▶** على هاتفك.
 2. افتح التطبيق واتبع البطاقة الأولى: الأذونات، تفعيل خدمة **زول** في إمكانية الوصول، استثناء البطارية.
 3. قل: «زول افتح الواتساب».
 
-Open `jarvis-android` in Android Studio, Sync, Run. Follow the setup card, then say: "Zol, open WhatsApp".
+Open the folder in Android Studio, Sync, Run. Follow the setup card, then say: "Zol, open WhatsApp".
 
 المتطلبات: أندرويد 8+ (المكالمات تحتاج 9+ لإنهائها).
 
@@ -59,8 +62,8 @@ python test_shared_cases.py    # الكمبيوتر: يفحص الجدول ال�
 
 ## الخصوصية | Privacy
 
-الصوت يُعالج على الهاتف إن فعّلت الاستماع بدون نت، وإلا يستخدم خدمة التعرف في Google. إن فعّلت الاستماع عن طريق Gemini تُرسل كل جملة تُقال قرب الهاتف إلى Google، وقد تستعملها في الخطة المجانية لتحسين منتجاتها. لا يرسل المشروع شيئاً إلى خادم خاص به. الإنترنت يُستخدم فقط عند تفعيلك الوضع الذكي عبر خادم تحدده، أو إنذار الطوارئ عبر ntfy.
-Audio is processed on the phone when you enable offline listening; otherwise Google's recogniser is used. With Gemini listening on, every sentence said near the phone goes to Google, which may use it to improve its products on the free tier. The project has no server of its own.
+الصوت يُعالج على الهاتف إن فعّلت الاستماع بدون نت، وإلا يستخدم خدمة التعرف في Google. إن فعّلت الاستماع عن طريق Gemini تُرسل كل جملة تُقال قرب الهاتف إلى Google، وقد تستعملها في الخطة المجانية لتحسين منتجاتها. لا يرسل المشروع شيئاً إلى خادم خاص به. محتوى الشاشة وصورتها يُرسلان إلى خدمة الذكاء فقط إن سمحت بذلك في الإعدادات أو بدأت المحادثة الحية. زول معلن لأندرويد كأداة إمكانية وصول (isAccessibilityTool) لأنه مصنوع لمن لا يستطيع استخدام يديه، ولذلك يرى الأزرار التي تخفيها بعض التطبيقات عن غير هذه الأدوات؛ والشاشة التي فيها مثل ذلك لا يُرسل منها شيء.
+Audio is processed on the phone when you enable offline listening; otherwise Google's recogniser is used. With Gemini listening on, every sentence said near the phone goes to Google, which may use it to improve its products on the free tier. Screen text and pictures go to the smart service only if you allow it in settings or start the live conversation. Zol declares itself an accessibility tool (isAccessibilityTool); a screen that holds anything its app marked for such tools only is never sent. The project has no server of its own.
 
 ## المساهمة | Contribute
 

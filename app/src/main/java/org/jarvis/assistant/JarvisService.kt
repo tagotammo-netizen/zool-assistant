@@ -7253,6 +7253,8 @@ class JarvisService : AccessibilityService() {
                 catch (_: Exception) { t("التلفون ما سمح لي أغيّرها.", "The phone did not let me change it.") }
         }
         val want = when (how) { "silent" -> AudioManager.RINGER_MODE_SILENT; "vibrate" -> AudioManager.RINGER_MODE_VIBRATE; else -> AudioManager.RINGER_MODE_NORMAL }
+        if (how == "vibrate" && getSystemService(android.os.Vibrator::class.java)?.hasVibrator() != true)      // it would only be silent, and nobody would know
+            return t("التلفون ده ما فيهو هزاز. لو دايرو يسكت قول: الوضع الصامت.", "This phone cannot vibrate. To silence it say: silent mode.")
         // Android asks for that permission going into silence and coming out of it
         if (want == AudioManager.RINGER_MODE_SILENT || audio.ringerMode == AudioManager.RINGER_MODE_SILENT) quietAllowed()?.let { return it }
         return try {

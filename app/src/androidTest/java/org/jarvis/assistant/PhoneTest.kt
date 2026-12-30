@@ -316,6 +316,7 @@ class PhoneTest {
 
     /** A button without any name: it is in the list, its number is on the picture, and it is pressed only after the person's yes. */
     @Test fun h75_aButtonWithoutAName() {
+        org.junit.Assume.assumeTrue("pictures of the screen came with Android 11", android.os.Build.VERSION.SDK_INT >= 30)
         val g = Google { if ("\"setup\"" in it) listOf("""{"setupComplete":{}}""") else emptyList() }
         JarvisService.testServer = g.server.localPort
         prefs.edit().putString("gemini_key", "AIzaSyTestTestTestTestTestTestTestTestT").putBoolean("ai_gemini", true).putBoolean("ai_screen", true).commit()
@@ -443,7 +444,8 @@ class PhoneTest {
             sh("cmd notification allow_dnd ${app.packageName}"); SystemClock.sleep(800)
             say("الوضع الصامت", 1_000); assertEquals("${history()}", 0, mode())
             say("الوضع العام", 1_000); assertEquals("${history()}", 2, mode()); assertTrue(audio.getStreamVolume(android.media.AudioManager.STREAM_RING) > 0)
-            say("وضع الاهتزاز", 1_000); assertEquals("${history()}", 1, mode())
+            val shakes = app.getSystemService(android.os.Vibrator::class.java).hasVibrator()
+            say("وضع الاهتزاز", 1_000); assertEquals("${history()}", if (shakes) 1 else 2, mode()); if (!shakes) assertTrue(history().any { "ما فيهو هزاز" in it })
             say("الوضع العادي", 1_000); assertEquals("${history()}", 2, mode())
             say("شغل عدم الإزعاج", 2_000); assertNotEquals("${history()}", "0", zen())
             say("اقفل عدم الإزعاج", 2_000); assertEquals("${history()}", "0", zen())
@@ -558,7 +560,7 @@ class PhoneTest {
         say("الرئيسية", 1_500)
         val said = say("افتح الإعدادات اضغط الخيار الأول", 500)
         wait("Nobody was asked: $said", 15_000) { asked.isNotEmpty() }
-        wait("It was not finished", 25_000) { history().any { it.contains("تمام") } }
+        wait("It was not finished; ${asked.map { it.takeLast(1200) }}", 25_000) { history().any { it.contains("تمام") } }
         assertEquals("one question was enough", 1, asked.size)
         assertTrue("Settings in front", front().contains("settings"))
         val titles = history(); android.util.Log.i("ZolTest", "seeing: $titles")
@@ -626,7 +628,7 @@ class PhoneTest {
         sh("svc wifi enable"); wait("no Wi-Fi to begin with", 10_000) { wifi() }
         // Android keeps this page for accessibility tools: Zol sees it, and what is on it is not for the cloud
         say("افتح إعدادات الواي فاي", 3_000)
-        inst.runOnMainSync { val s = JarvisService.instance!!; android.util.Log.i("ZolTest", "hidden=${s.hiddenOnScreen()}"); assertTrue("private and not seen as such", s.hiddenOnScreen()); assertFalse(s.screenText(), "AndroidWifi" in s.screenText()) }
+        inst.runOnMainSync { val s = JarvisService.instance!!; android.util.Log.i("ZolTest", "hidden=${s.hiddenOnScreen()}"); if (android.os.Build.VERSION.SDK_INT >= 34) { assertTrue("private and not seen as such", s.hiddenOnScreen()); assertFalse(s.screenText(), "AndroidWifi" in s.screenText()) } }
         say("اقفل الواي فاي", 500); wait("Wi-Fi is still on", 30_000) { !wifi() && history().any { "قفلت الواي فاي" in it } }
         say("افتح الواي فاي", 500); wait("Wi-Fi is still off", 30_000) { wifi() && history().any { "شغّلت الواي فاي" in it } }
         try {
