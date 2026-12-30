@@ -100,6 +100,36 @@ jobs:
           files: zol-*.apk
           body_path: notes.md
 
+  # Android's own checker: things that do not exist on older phones, missing permissions, broken resources
+  lint:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Lint
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon lintDebug > lint.log 2>&1 || true
+          python3 - <<'PY'
+          import glob, sys, collections, xml.etree.ElementTree as E
+          files = glob.glob('app/build/reports/lint-results-debug.xml')
+          if not files:
+              print('::error title=lint::' + '%0A'.join(l.strip() for l in open('lint.log').readlines()[-25:])[:3500]); sys.exit(1)
+          issues = E.parse(files[0]).getroot().findall('issue')
+          line = lambda i: f"{i.get('id')}: {i.get('message')[:170]} @ {i.find('location').get('file').split('/')[-1]}:{i.find('location').get('line')}"
+          bad = [line(i) for i in issues if i.get('severity') in ('Error', 'Fatal')]
+          for k in range(0, len(bad), 14): print('::error title=lint errors::' + '%0A'.join(bad[k:k + 14]).replace('\n', ' ')[:3900])
+          count = collections.Counter(i.get('id') for i in issues if i.get('severity') == 'Warning')
+          print('::notice title=lint warnings::' + ', '.join(f'{a} {b}' for a, b in count.most_common(40)))
+          sys.exit(1 if bad else 0)
+          PY
+
   # Zol on a real Android system: installed new, every screen opened and every feature pressed (PhoneTest).
   phone:
     if: github.event_name != 'push'
@@ -108,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [34, 36]
+        api: [29, 34, 36]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
