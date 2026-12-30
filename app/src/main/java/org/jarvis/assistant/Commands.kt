@@ -129,6 +129,8 @@ sealed class Cmd {
     data class WorldTime(val city: String) : Cmd()
     data class Measure(val amount: Double, val from: String, val to: String) : Cmd()
     object Storage : Cmd()
+    /** The phone's own ringing: silent, vibrate, normal. */
+    data class Ringer(val how: String) : Cmd()
     object CloseAll : Cmd()
 }
 
@@ -881,7 +883,7 @@ object Commands {
             "افتح التطبيق السابق", "افتح التطبيق القبلو", "previous app", "last app" -> return Cmd.LastApp
         }
         Direct.of(text) { name -> appCandidates(name).any { it in APP_ALIASES.values || APP_ALIASES.containsKey(it) } }
-            ?.takeIf { it !is Cmd.Page || deviceOf(it.page.names[0]) == null }?.let { return it }
+            ?.takeIf { it !is Cmd.Page || (deviceOf(it.page.names[0]) == null && !(it.page == Direct.Page.SAVER && it.on == null)) }?.let { return it }
         mediaOf(text)?.let { return it }
         farOf(text)?.let { return it }
         featureOf(text, sure = true)?.let { return it }

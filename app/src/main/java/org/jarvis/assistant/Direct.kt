@@ -14,8 +14,11 @@ object Direct {
         WIFI("android.settings.WIFI_SETTINGS", "الواي فاي", true, true, "واي فاي", "وايفاي", "واي فاى", "الوايرلس", "wlan", "wifi", "wi fi"),
         BLUETOOTH("android.settings.BLUETOOTH_SETTINGS", "البلوتوث", true, true, "بلوتوث", "بلوتوس", "بلوتوز", "bluetooth"),
         AIRPLANE("android.settings.AIRPLANE_MODE_SETTINGS", "وضع الطيران", true, true, "وضع الطيران", "نمط الطيران", "وضع الطائره", "airplane mode", "aeroplane mode", "flight mode"),
-        DND("android.settings.ZEN_MODE_SETTINGS", "عدم الإزعاج", true, false, "عدم الازعاج", "وضع عدم الازعاج", "ممنوع الازعاج", "do not disturb"),
-        DATA("android.settings.DATA_USAGE_SETTINGS", "بيانات الشبكة", true, false, "بيانات", "بيانات الشبكه", "بيانات الهاتف", "بيانات التلفون", "بيانات الجوال", "استهلاك البيانات", "mobile data"),
+        DND("android.settings.ZEN_MODE_SETTINGS", "وضع عدم الإزعاج", true, false, "عدم الازعاج", "وضع عدم الازعاج", "ممنوع الازعاج", "do not disturb"),
+        DATA("android.settings.NETWORK_OPERATOR_SETTINGS", "بيانات الشبكة", true, true, "بيانات", "بيانات الشبكه", "بيانات الهاتف", "بيانات التلفون", "بيانات الجوال", "استهلاك البيانات", "mobile data"),
+        HOTSPOT("android.settings.TETHER_SETTINGS", "نقطة الاتصال", true, true, "نقطه الاتصال", "نقطه اتصال", "هوت سبوت", "هوتسبوت", "hotspot"),
+        SAVER("android.settings.BATTERY_SAVER_SETTINGS", "توفير البطارية", true, true, "توفير البطاريه", "موفر البطاريه", "توفير الطاقه", "موفر الطاقه", "battery saver", "power saving"),
+        DARK("android.settings.DARK_THEME_SETTINGS", "الوضع الداكن", true, true, "الوضع الداكن", "الوضع المظلم", "الثيم الداكن", "المظهر الداكن", "المظهر الغامق", "dark theme", "dark mode"),
         LOCATION("android.settings.LOCATION_SOURCE_SETTINGS", "تحديد الموقع", true, true, "موقع", "تحديد الموقع", "gps", "جي بي اس", "استخدام الموقع", "location"),
         DISPLAY("android.settings.DISPLAY_SETTINGS", "الشاشة", false, false, "شاشه", "عرض", "اضاءه", "سطوع", "display"),
         SOUND("android.settings.SOUND_SETTINGS", "الصوت", false, false, "صوت", "رنه", "رنين", "اصوات", "sound"),
@@ -65,7 +68,33 @@ object Direct {
             "الاعدادات السريعه", "افتح الاعدادات السريعه", "وريني الاعدادات السريعه", "quick settings" -> return Cmd.Global("quick")
             "كل التطبيقات", "وريني التطبيقات", "وريني كل التطبيقات", "افتح درج التطبيقات", "درج التطبيقات", "افتح قايمه التطبيقات", "قايمه التطبيقات", "all apps", "app drawer" -> return Cmd.Global("apps")
         }
-        return convertOf(w) ?: worldOf(w) ?: storageOf(w) ?: storeOf(w) ?: findOf(w) ?: placeOf(w, app) ?: pageOf(w)
+        return ringerOf(w) ?: convertOf(w) ?: worldOf(w) ?: storageOf(w) ?: storeOf(w) ?: findOf(w) ?: placeOf(w, app) ?: pageOf(w)
+    }
+
+    // ------------------------------------------------------------------ how the phone rings
+
+    private val SILENT = setOf("الصامت", "صامت", "سايلنت", "silent")
+    private val SHAKE = setOf("اهتزاز", "الاهتزاز", "هزاز", "الهزاز", "vibrate", "vibration")
+    private val LOUD = setOf("العام", "عام", "الرنين", "رنان", "normal", "general")
+    private val PHONE = setOf("التلفون", "تلفون", "الهاتف", "الجوال", "الموبايل", "phone", "the")
+    private val PUT = setOf("حط", "خلي", "حول", "رجع", "ارجع", "خليهو", "حطو", "ادخل", "put", "set", "make", "turn", "switch")
+    private val MODE = setOf("الوضع", "وضع", "وضعيه", "علي", "في", "الي", "لل", "ل", "mode", "on", "to", "صوت")
+
+    /** "فعّل الوضع الصامت", "التلفون هزاز", "الوضع العام": the ringtone, not the sound of videos ("سكت الصوت"). Every word must belong to it. */
+    private fun ringerOf(words: List<String>): Cmd? {
+        val w = words.map { if (it.startsWith("لل") && it.length > 3) "ال" + it.drop(2) else it }
+        if (w == listOf("سكت", "التلفون") || w == listOf("سكت", "الرنين") || w == listOf("اقفل", "الرنين") || w == listOf("اكتم", "الرنين")) return Cmd.Ringer("silent")
+        if (w.size == 3 && w[1] == "صوت" && w[2] in setOf("الرنين", "الرنه", "التلفون", "النغمه")) when (w[0]) {
+            "علي", "ارفع", "زيد", "زود" -> return Cmd.Ringer("up")
+            "وطي", "نزل", "نقص", "اخفض" -> return Cmd.Ringer("down")
+        }
+        val kind = w.filter { it in SILENT || it in SHAKE || it in LOUD }
+        if (kind.size != 1 || w.any { it !in kind && it !in PHONE && it !in PUT && it !in MODE && it !in ON && it !in OFF && it !in OPEN }) return null
+        val off = w.any { it in OFF }
+        return when (kind[0]) {
+            in SILENT, in SHAKE -> if (off) Cmd.Ringer("normal") else if (w.size == 1 && kind[0] == "الصامت") null else if (kind[0] in SILENT) Cmd.Ringer("silent") else Cmd.Ringer("vibrate")
+            else -> if (off || w.size == 1 || (w.size == 2 && w[0] == "صوت")) null else Cmd.Ringer("normal")
+        }
     }
 
     // ------------------------------------------------------------------ settings
@@ -79,7 +108,8 @@ object Direct {
         if (r.isEmpty()) return null
         val name = r.joinToString(" ").removePrefix("ال").replace(" ال", " ")
         val page = Page.entries.firstOrNull { p -> (settings || (p.strong && name != "موقع" && name != "location")) && p.names.any { it.removePrefix("ال").replace(" ال", " ") == name } } ?: return null
-        return Cmd.Page(page, if (settings) null else on)
+        // "افتح الواي فاي" is "turn it on" as people say it; its page is "افتح إعدادات الواي فاي"
+        return Cmd.Page(page, if (settings) null else on ?: if (w[0] == "افتح" && page.toggle) true else null)
     }
 
     // ------------------------------------------------------------------ the map and the store

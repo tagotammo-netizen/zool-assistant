@@ -35,6 +35,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <!-- "الوضع الصامت", "عدم الإزعاج": the person allows it once in the phone's settings -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- "احذف تطبيق كذا": Android itself asks the person before anything is removed -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- brightness and rotation by voice (the person allows it once in settings) -->

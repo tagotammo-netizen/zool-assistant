@@ -19,14 +19,28 @@ class OverMediaTest {
 
     @Test fun aLongLoudNoiseEnds() {
         val m = OverMedia(); m.play(3_000, ::video)
-        assertEquals(listOf(OverMedia.Event.START, OverMedia.Event.END), m.play(8_300) { 2_000.0 })
+        assertEquals(listOf(OverMedia.Event.START, OverMedia.Event.END), m.play(8_600) { 2_000.0 })
     }
 
     @Test fun aLouderVideoIsLearnedAfterOneMistake() {
         val m = OverMedia(); m.play(3_000) { 100.0 }
         assertEquals(OverMedia.Event.START, m.play(1_000) { 260.0 }.first()); m.play(9_000) { 260.0 }
-        m.close(); m.crowd.wrong()
+        m.close(); m.wrong()
         assertEquals(emptyList<Any>(), m.play(20_000) { 260.0 })
+    }
+
+    @Test fun aPersonFurtherAway() {
+        val m = OverMedia(); m.play(5_000, ::video)
+        assertEquals("a little louder, and long enough", OverMedia.Event.START, m.play(1_500) { 560.0 }.firstOrNull())
+        val click = OverMedia(); click.play(5_000, ::video)
+        assertEquals("a moment of that is nothing", emptyList<Any>(), click.play(240) { 560.0 })
+    }
+
+    @Test fun mistakesDoNotMakeItDeaf() {
+        val m = OverMedia(); m.play(5_000, ::video)
+        repeat(6) { m.play(1_000) { 900.0 }; m.play(1_500, ::video); m.wrong() }
+        m.play(60_000, ::video)
+        assertTrue("a minute later the person is heard again", OverMedia.Event.START in m.play(1_500) { 900.0 })
     }
 
     @Test fun whatPeopleSayToAVideo() {

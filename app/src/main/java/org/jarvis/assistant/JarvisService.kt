@@ -99,6 +99,7 @@ class JarvisService : AccessibilityService() {
         internal var testServer: Int? = null
         internal var testChat: Int? = null
         internal var testRinging = false
+        internal var testCall: Boolean? = null
         private const val RING_BREATH_MS = 3_500L                // time to say "رد" before the ringtone is loud again
         private const val RING_QUIET_MAX_MS = 12_000L
         var onLog: ((String) -> Unit)? = null
@@ -223,6 +224,8 @@ class JarvisService : AccessibilityService() {
         initVoice()
         Thread { OfflinePack.copyDetector(this, offlineEar.dir()); OfflinePack.removeOld(this) }.start()
         main.postDelayed(habitTick, 60_000)
+        main.removeCallbacks(callTick); main.postDelayed(callTick, 700)
+        if (Build.VERSION.SDK_INT >= 31) try { getSystemService(AudioManager::class.java).addOnModeChangedListener(mainExecutor, callHeard) } catch (_: Exception) {}
         main.postDelayed(stopButtonTick, 3_000)
         main.postDelayed(planTick, 60_000)
         main.postDelayed(warmPrepare, 25_000)
@@ -344,8 +347,13 @@ class JarvisService : AccessibilityService() {
         super.onDestroy()
     }
 
+    /** Android says at once that a call opened; the look every moment is for the rest. A field as an object, so that old phones never load it. */
+    private val callHeard: AudioManager.OnModeChangedListener by lazy { AudioManager.OnModeChangedListener { callLook() } }
+
     private fun shutdown() {
         ringOver()
+        main.removeCallbacks(callTick)
+        if (Build.VERSION.SDK_INT >= 31) try { getSystemService(AudioManager::class.java).removeOnModeChangedListener(callHeard) } catch (_: Exception) {}
         dog.removeCallbacksAndMessages(null)
         listening = false
         endTalk("")
@@ -380,7 +388,50 @@ class JarvisService : AccessibilityService() {
     // ------------------------------------------------------------------ listening
 
     /** [byUser] = the person asked for it (button or voice), so remember the choice for next time. */
+    // ---- a phone call: Zol does not listen to it
+
+    private var callNow = false
+    private var callListen = false                        // he was listening before it, so he listens again after it
+    private var callOver = false                          // the person opened the microphone themselves during the call
+    private var callQuietAt = 0L
+
+    /** Talking on the phone, in Android's own calls or in an app's (WhatsApp). Ringing is not yet a call. */
+    private fun inCall(): Boolean = testCall ?: try {
+        (getSystemService(AUDIO_SERVICE) as AudioManager).mode.let { it == AudioManager.MODE_IN_CALL || it == AudioManager.MODE_IN_COMMUNICATION }
+    } catch (_: Exception) { false }
+
+    private val callTick = object : Runnable {
+        override fun run() { callLook(); main.postDelayed(this, if (callNow || listening || ring != null) 700 else 3_000) }
+    }
+
+    private fun callLook() {
+        if (inCall()) { callQuietAt = 0L; if (!callNow) callBegan(listening && ring?.openedMic != true) }
+        else if (callNow) {
+            // calls change hands for a moment (loudspeaker, a second call): over only when it stays over
+            val now = SystemClock.elapsedRealtime()
+            if (callQuietAt == 0L) callQuietAt = now else if (now - callQuietAt > 1_300) callEnded()
+        }
+    }
+
+    private fun callBegan(wasListening: Boolean) {
+        callNow = true; callListen = wasListening; callOver = false; callQuietAt = 0L
+        if (ring != null) ringOver()
+        stopTalking()
+        endTalk("")
+        if (listening) { stopListening(false); log("بدت مكالمة: وقفت الاستماع لحدي ما تنتهي.") }
+    }
+
+    private fun callEnded() {
+        callNow = false; callQuietAt = 0L; callOver = false
+        val again = callListen; callListen = false
+        if (again && !listening && !ecoPaused) { log("انتهت المكالمة: رجعت أسمع."); startListening(false) }
+    }
+
     fun startListening(byUser: Boolean = true) {
+        if (inCall()) {
+            if (byUser) { if (!callNow) callBegan(listening); callOver = true }      // their own finger on the button: they know
+            else if (!callOver) { if (callNow) callListen = true else callBegan(true); return }
+        }
         if (!granted(Manifest.permission.RECORD_AUDIO)) {
             log("لا يوجد إذن للميكروفون.")
             return
@@ -411,7 +462,7 @@ class JarvisService : AccessibilityService() {
     }
 
     fun stopListening(byUser: Boolean = true) {
-        if (byUser) prefs.edit().putBoolean("auto_listen", false).apply()
+        if (byUser) { prefs.edit().putBoolean("auto_listen", false).apply(); callListen = false }
         talkOwnsMic = false
         endTalk("")
         listening = false
@@ -606,7 +657,7 @@ class JarvisService : AccessibilityService() {
                     log("رجع النت، رجعت للاستماع العادي.")
                     if (listening) resume(500)
                 } else if (!netOffline && warnedNoNet && online()) warnedNoNet = false
-                if (!listening && !ecoPaused && prefs.getBoolean("auto_listen", false) && !blocked && granted(Manifest.permission.RECORD_AUDIO)) {
+                if (!listening && !callNow && !inCall() && !ecoPaused && prefs.getBoolean("auto_listen", false) && !blocked && granted(Manifest.permission.RECORD_AUDIO)) {
                     log("أعدت تشغيل الاستماع.")
                     startListening(false)
                 } else if (listening && ear?.active == true && now - ear!!.lastFrame > 10_000) {
@@ -848,13 +899,22 @@ class JarvisService : AccessibilityService() {
     }
     @Volatile private var overMediaOn = true
     private var mediaHeardAt = -60_000L                   // the last sentence that was louder than the video
-    private val mediaLoud = Runnable { quietOthers(false) }
+    private val mediaLoud = object : Runnable {
+        override fun run() {
+            // "يا زول" was heard and the order is still to come: the video stays low until then
+            val left = awakeUntil - SystemClock.elapsedRealtime()
+            if (left > 0 && talk == null) main.postDelayed(this, minOf(left, 1_000L) + 100) else quietOthers(false)
+        }
+    }
 
     /** While the person speaks over a video it goes down, so the words are clear, and comes back after them. */
     private fun mediaSentence(on: Boolean) {
         if (talk != null) return
         main.removeCallbacks(mediaLoud)
-        if (on) { mediaHeardAt = SystemClock.elapsedRealtime(); quietOthers(true); main.postDelayed(mediaLoud, 9_000) }
+        if (on) { mediaHeardAt = SystemClock.elapsedRealtime()
+            // a voice only a little over the video may be the video itself: it is not made to jump up and down for that
+            if (ear?.overMedia?.clear == true || mediaHeardAt < awakeUntil) { quietOthers(true); main.postDelayed(mediaLoud, 9_000) }
+        }
         else main.postDelayed(mediaLoud, 400)
     }
 
@@ -1033,7 +1093,8 @@ class JarvisService : AccessibilityService() {
         ear?.silenced == true -> "سكوت تام: أندرويد ما مدّي زول صوت"
         else -> "بيسمع (أعلى صوت ${ear?.speechPeak?.toInt() ?: 0}، تكبير ×${"%.1f".format(ear?.gain ?: 1.0)}" +
             (if (ear?.echoCancel == true) "، ما بيسمع صوت التلفون" else "") +
-            (if (detector != null) "، بيميّز الكلام من الضجة" else "") + ")"
+            (if (detector != null) "، بيميّز الكلام من الضجة" else "") +
+            (ear?.overMedia?.takeIf { it.taken > 0 || it.level > 0 }?.let { "، فوق الفيديو: سمع ${it.taken} منها ${it.mistaken} من الفيديو نفسو، علو الفيديو ${it.level.toInt()}" } ?: "") + ")"
     }
 
     // ------------------------------------------------------------------ listening through Gemini
@@ -3616,6 +3677,7 @@ class JarvisService : AccessibilityService() {
      */
     private fun seeScreen(question: String): String {
         screenConsent()?.let { return it }
+        if (hiddenOnScreen()) return t("في الشاشة دي حاجات خاصة، والتطبيق طالب ما تطلع. ما بصوّرها ولا برسلها.", "This screen has private parts that its app keeps on the phone. I do not take a picture of it.")
         if (Build.VERSION.SDK_INT < 30) return askScreen(question.ifBlank { "وصف ما على الشاشة" })
         try {
             takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -3648,7 +3710,7 @@ class JarvisService : AccessibilityService() {
 
     /** A picture of the screen as JPEG base64 (null when Android refuses), for the agent. */
     private fun screenPicture(marks: List<Rect?> = emptyList(), again: Boolean = true, done: (String?) -> Unit) {
-        if (Build.VERSION.SDK_INT < 30) { done(null); return }
+        if (Build.VERSION.SDK_INT < 30 || hiddenOnScreen()) { done(null); return }
         val whole = screenBounds()
         // from Android 14 the app's own window can be taken, without Zol's arrow and buttons over it
         val window = if (Build.VERSION.SDK_INT < 34 || !again) null else try {
@@ -4005,10 +4067,10 @@ class JarvisService : AccessibilityService() {
 
     // ---- questions about the screen ("لخص الرسالة"): the screen text goes to the smart server only if the person allowed it
 
-    private fun screenText(limit: Int = 3500): String {
+    internal fun screenText(limit: Int = 3500): String {
         val out = StringBuilder()
         for (node in screenNodes(2500)) {
-            if (!node.isVisibleToUser || node.isPassword) continue
+            if (!node.isVisibleToUser || node.isPassword || hiddenFromCloud(node)) continue
             val text = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
             if (text.length < 2) continue
             if (out.length + text.length > limit) break
@@ -4280,6 +4342,14 @@ class JarvisService : AccessibilityService() {
         main.postDelayed(look, 250)
     }
 
+    /**
+     * What an app marked as for accessibility tools only (from Android 14). Zol is one, so the person can press it by voice; but it is
+     * never written into a request to a cloud model, and no picture is taken while it is on the screen.
+     */
+    private fun hiddenFromCloud(node: AccessibilityNodeInfo) = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive
+
+    internal fun hiddenOnScreen(): Boolean = Build.VERSION.SDK_INT >= 34 && screenNodes(2500).any { it.isVisibleToUser && hiddenFromCloud(it) }
+
     private fun agentObserve(): List<Agent.Item> {
         val items = ArrayList<Agent.Item>()
         val nodes = ArrayList<AccessibilityNodeInfo>()
@@ -4287,10 +4357,12 @@ class JarvisService : AccessibilityService() {
         val marks = ArrayList<Rect?>()
         val whole = screenBounds()
         var secret = false
+        var hidden = false
         var nameless = 0
         for (node in screenNodes(2500)) {
             if (!node.isVisibleToUser) continue
             if (node.isPassword) { secret = true; continue }
+            if (hiddenFromCloud(node)) { hidden = true; continue }
             var label = agentLabel(node)
             var kind = when { node.isEditable -> "edit"; node.isClickable -> "button"; else -> "text" }
             if (label.isEmpty() && kind == "button") label = idWords(node)
@@ -4319,6 +4391,7 @@ class JarvisService : AccessibilityService() {
         agentLabels = order.map { labels[it] }
         agentMarks = order.map { marks[it] }
         agentNameless = nameless
+        if (hidden) agentNote = (agentNote + " Parts of this screen are private and are not shown to you: only the user may use them.").trim()
         if (secret) agentNote = (agentNote + " There is a password field on this screen: only the user may fill it.").trim()
         return items
     }
@@ -4828,8 +4901,12 @@ class JarvisService : AccessibilityService() {
                 agentActive()
             if (!inMode && heard.isNotBlank() && othersPlaying() && list.none { Commands.isEmergency(it) } &&
                 list.none { Commands.wakeAtStart(it) || (now - mediaHeardAt < 15_000 && Commands.stripWake(it) != null) }) {
-                ear?.overMedia?.crowd?.wrong()                    // the video itself, or people beside the phone
+                ear?.overMedia?.wrong()                    // the video itself, or people beside the phone
                 resume(200); return
+            }
+            if (!inMode && heard.isNotBlank() && othersPlaying()) {
+                ear?.overMedia?.right()
+                quietOthers(true); main.removeCallbacks(mediaLoud); main.postDelayed(mediaLoud, 1_500)      // it is for Zol: the rest is heard clearly
             }
             if (wellbeing != null && heard.isNotBlank()) {               // the answer to "are you alright?"
                 log("سمعت: $heard")
@@ -6492,6 +6569,7 @@ class JarvisService : AccessibilityService() {
             Cmd.CloseApp -> closeApp()
             Cmd.CloseAll -> closeAll()
             is Cmd.Page -> settingsPage(c.page, c.on)
+            is Cmd.Ringer -> ringer(c.how)
             is Cmd.Map -> showPlace(c)
             is Cmd.Store -> go(Intent(Intent.ACTION_VIEW, Uri.parse("market://search?c=apps&q=" + Uri.encode(c.name))), Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?c=apps&q=" + Uri.encode(c.name))))
                 .let { if (it) t("ده المتجر على ${c.name}. لو دايرو قول: اضغط على تثبيت.", "The store, at ${c.name}. To get it say: tap install.") else t("ما لقيت متجر في التلفون.", "There is no app store.") }
@@ -6545,7 +6623,11 @@ class JarvisService : AccessibilityService() {
             is Cmd.Dictation -> if (c.start) startDictation() else { dictating = false; t("انتهى الإملاء.", "Dictation finished.") }
             Cmd.DeleteWord -> deleteWord()
             is Cmd.Replace -> replaceInField(c.from, c.to)
-            is Cmd.Mode -> setMode(c.name)
+            is Cmd.Mode -> {
+                val said = setMode(c.name)
+                // "الوضع العادي" from somebody whose phone is silent means the ringing too
+                if (c.name == "normal" && (getSystemService(AUDIO_SERVICE) as AudioManager).ringerMode != AudioManager.RINGER_MODE_NORMAL) "$said ${ringer("normal")}" else said
+            }
             Cmd.ReadLong -> readLong()
             is Cmd.HomeStatus -> homeStatus(c.device)
             Cmd.Caregiver -> notifyCaregiver()
@@ -7144,9 +7226,58 @@ class JarvisService : AccessibilityService() {
             else t("ما قدرت أفتحها.", "I could not open it.")
     }
 
+    /** Silence and "do not disturb" need the person's word once, in Android's own list. Null when it is there. */
+    private fun quietAllowed(): String? {
+        if (getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted) return null
+        go(Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        return t("محتاج إذنك مرة واحدة: اختار زول من القايمة دي واسمح ليهو، وبعدها قول الأمر تاني.", "I need your permission once: choose Zol in this list and allow it, then say it again.")
+    }
+
+    private fun ringer(how: String): String {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        if (how == "up" || how == "down") {
+            if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return if (how == "up") ringer("normal") else t("التلفون أصلاً ما بيرن.", "The phone does not ring now.")
+            val top = audio.getStreamMaxVolume(AudioManager.STREAM_RING); val now = audio.getStreamVolume(AudioManager.STREAM_RING)
+            // never down to nothing by "a little lower": silence has its own order
+            val next = (now + (if (how == "up") 1 else -1) * maxOf(1, top / 5)).coerceIn(1, top)
+            return try { audio.setStreamVolume(AudioManager.STREAM_RING, next, 0); t("صوت الرنين بقى $next من $top.", "The ringtone is at $next of $top.") }
+                catch (_: Exception) { t("التلفون ما سمح لي أغيّرها.", "The phone did not let me change it.") }
+        }
+        val want = when (how) { "silent" -> AudioManager.RINGER_MODE_SILENT; "vibrate" -> AudioManager.RINGER_MODE_VIBRATE; else -> AudioManager.RINGER_MODE_NORMAL }
+        // Android asks for that permission going into silence and coming out of it
+        if (want == AudioManager.RINGER_MODE_SILENT || audio.ringerMode == AudioManager.RINGER_MODE_SILENT) quietAllowed()?.let { return it }
+        return try {
+            audio.ringerMode = want
+            if (want == AudioManager.RINGER_MODE_NORMAL && audio.getStreamVolume(AudioManager.STREAM_RING) == 0)
+                audio.setStreamVolume(AudioManager.STREAM_RING, maxOf(1, audio.getStreamMaxVolume(AudioManager.STREAM_RING) * 2 / 3), 0)
+            if (audio.ringerMode != want) t("طلبتها من التلفون لكنها ما اتغيرت.", "I asked the phone, but it did not change.")
+            else when (how) {
+                "silent" -> t("التلفون بقى صامت. ما حتسمع المكالمات. قول: الوضع العام، عشان يرجع.", "The phone is silent; you will not hear calls. Say: general mode, to bring it back.")
+                "vibrate" -> t("التلفون بقى هزاز.", "The phone vibrates.")
+                else -> t("رجع الوضع العام، والتلفون بيرن.", "The phone rings again.")
+            }
+        } catch (_: Exception) { quietAllowed() ?: t("التلفون ما سمح لي أغيّرها.", "The phone did not let me change it.") }
+    }
+
+    private fun doNotDisturb(on: Boolean): String {
+        quietAllowed()?.let { return it }
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        return try {
+            nm.setInterruptionFilter(if (on) android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY else android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
+            main.postDelayed({
+                val quiet = nm.currentInterruptionFilter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+                if (quiet == on) respond(if (on) t("شغّلت عدم الإزعاج.", "Do not disturb is on.") else t("قفلت عدم الإزعاج.", "Do not disturb is off."))
+                // turned on by the person or by a schedule: only its own page turns that off
+                else { go(Intent(Direct.Page.DND.action)); respond(t("ما اتغير من عندي. فتحت ليك صفحتو.", "It did not change; I opened its page.")) }
+            }, 900)
+            ""
+        } catch (_: Exception) { t("التلفون ما سمح لي أغيّرها.", "The phone did not let me change it.") }
+    }
+
     /** Opens the page and, for the few with one plain switch, sets it there: Android lets no app do that by itself. It hides the switches of Wi-Fi
      *  and airplane mode from services such as this one; then the page is opened and the person is told, and no way around it is looked for. */
     private fun settingsPage(page: Direct.Page, on: Boolean?): String {
+        if (page == Direct.Page.DND && on != null) return doNotDisturb(on)
         if (page == Direct.Page.AIRPLANE && on == true)
             return ask(t("وضع الطيران بيقطع الاتصال والنت، وممكن ما أسمعك بعدو. أشغّلو؟ نعم أو لا.", "Airplane mode cuts calls and internet, and I may not hear you after. Turn it on? Yes or no.")) { setOnPage(page, true) }
         return setOnPage(page, on)

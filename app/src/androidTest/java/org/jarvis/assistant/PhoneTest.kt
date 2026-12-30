@@ -432,6 +432,52 @@ class PhoneTest {
         healthy("the ringtone")
     }
 
+    /** Silent, vibrate, general and "do not disturb": first without the permission, then with it. */
+    @Test fun h786_howThePhoneRings() {
+        val audio = app.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        fun mode() = audio.ringerMode
+        fun zen() = sh("settings get global zen_mode").trim()
+        try {
+            sh("cmd notification disallow_dnd ${app.packageName}"); audio.ringerMode = 2; SystemClock.sleep(500)
+            assertTrue("${say("الوضع الصامت", 1_500)}", history().any { "محتاج إذنك" in it }); assertEquals(2, mode())
+            sh("cmd notification allow_dnd ${app.packageName}"); SystemClock.sleep(800)
+            say("الوضع الصامت", 1_000); assertEquals("${history()}", 0, mode())
+            say("الوضع العام", 1_000); assertEquals("${history()}", 2, mode()); assertTrue(audio.getStreamVolume(android.media.AudioManager.STREAM_RING) > 0)
+            say("وضع الاهتزاز", 1_000); assertEquals("${history()}", 1, mode())
+            say("الوضع العادي", 1_000); assertEquals("${history()}", 2, mode())
+            say("شغل عدم الإزعاج", 2_000); assertNotEquals("${history()}", "0", zen())
+            say("اقفل عدم الإزعاج", 2_000); assertEquals("${history()}", "0", zen())
+        } finally { sh("cmd notification allow_dnd ${app.packageName}"); audio.ringerMode = 2; sh("cmd notification set_dnd off") }
+        healthy("the phone's modes")
+    }
+
+    /** A real call, made from the computer beside the phone: announced, answered by voice, nothing heard during it, and listening again after it. */
+    @Test fun h787_aRealCall() {
+        val s = JarvisService.instance!!
+        val audio = app.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        val ringer = android.media.AudioManager.STREAM_RING
+        fun computer(what: String) { android.util.Log.i("ZolCall", what) }
+        sh("cmd notification allow_listener ${app.packageName}/${app.packageName}.JarvisNotifications"); prefs.edit().putBoolean("read_notifs", true).commit()
+        SystemClock.sleep(1_500); val first = audio.getStreamVolume(ringer); audio.setStreamVolume(ringer, 5, 0)
+        inst.runOnMainSync { s.startListening(false); JarvisService.history.clear() }; assertTrue(s.listening)
+        try {
+            computer("RING")
+            wait("The call was not announced; mode=${audio.mode}", 30_000) { history().any { "متصل بيك" in it } }
+            assertTrue("low for the question", audio.getStreamVolume(ringer) < 5)
+            wait("The ringtone stayed low", 14_000) { audio.getStreamVolume(ringer) == 5 }
+            assertEquals("and it rings still", android.media.AudioManager.MODE_RINGTONE, audio.mode)
+            inst.runOnMainSync { s.processResults(listOf("رد")) }
+            wait("Not answered: mode=${audio.mode}", 12_000) { audio.mode == android.media.AudioManager.MODE_IN_CALL }
+            wait("Zol listens to the call", 4_000) { !s.listening }
+            inst.runOnMainSync { s.startListening(false) }; SystemClock.sleep(17_000)        // his own watchdog looks every 15 s
+            assertFalse("${history()}", s.listening)
+            computer("HANG")
+            wait("He did not listen again: mode=${audio.mode}", 15_000) { s.listening }
+            assertTrue("${history()}", history().any { "بدت مكالمة" in it } && history().any { "انتهت المكالمة" in it })
+        } finally { computer("HANG"); SystemClock.sleep(2_000); inst.runOnMainSync { s.stopListening() }; audio.setStreamVolume(ringer, first, 0); prefs.edit().putBoolean("read_notifs", false).commit() }
+        healthy("a real call")
+    }
+
     /** A song plays on the phone while Zol listens: he notices, stays well, and the commands for it do no harm. */
     @Test fun h79_overASong() {
         val s = JarvisService.instance!!
@@ -575,11 +621,22 @@ class PhoneTest {
         say("شغل تحديد الموقع", 500)
         wait("Location did not come on: ${place()}", 25_000) { history().any { "شغّلت تحديد الموقع" in it } }
         sh("cmd location set-location-enabled true")
-        assertTrue("asked first: ${say("شغل وضع الطيران")}", history().any { "نعم أو لا" in it }); say("لا")
-        // Android hides this page from Zol: then he must say so, and not "done"
-        say("اقفل الواي فاي", 500)
-        wait("Nothing about Wi-Fi", 30_000) { history().any { "ما ظاهر لي" in it || "قفلت الواي فاي" in it || "مقفول أصلاً" in it } }
-        android.util.Log.i("ZolTest", "wifi: ${history()}"); sh("svc wifi enable")
+        fun wifi() = sh("settings get global wifi_on").trim() != "0"
+        fun air() = sh("settings get global airplane_mode_on").trim() == "1"
+        sh("svc wifi enable"); wait("no Wi-Fi to begin with", 10_000) { wifi() }
+        // Android keeps this page for accessibility tools: Zol sees it, and what is on it is not for the cloud
+        say("افتح إعدادات الواي فاي", 3_000)
+        inst.runOnMainSync { val s = JarvisService.instance!!; android.util.Log.i("ZolTest", "hidden=${s.hiddenOnScreen()}"); assertTrue("private and not seen as such", s.hiddenOnScreen()); assertFalse(s.screenText(), "AndroidWifi" in s.screenText()) }
+        say("اقفل الواي فاي", 500); wait("Wi-Fi is still on", 30_000) { !wifi() && history().any { "قفلت الواي فاي" in it } }
+        say("افتح الواي فاي", 500); wait("Wi-Fi is still off", 30_000) { wifi() && history().any { "شغّلت الواي فاي" in it } }
+        try {
+            assertTrue("asked first: ${say("شغل وضع الطيران")}", history().any { "نعم أو لا" in it } && !air())
+            say("نعم", 500); wait("Not on", 30_000) { air() && history().any { "شغّلت وضع الطيران" in it } }
+            say("اقفل وضع الطيران", 500); wait("Not off", 30_000) { !air() && history().any { "قفلت وضع الطيران" in it } }
+        } finally { sh("cmd connectivity airplane-mode disable") }
+        fun night() = "yes" in sh("cmd uimode night")
+        say("شغل الوضع الداكن", 500); wait("Not dark: ${sh("cmd uimode night")}", 30_000) { night() }; SystemClock.sleep(2_500)
+        say("اقفل الوضع الداكن", 500); wait("Still dark", 30_000) { !night() }; SystemClock.sleep(1_500)
         say("افتح إعدادات البلوتوث", 1_500); assertTrue(front(), "settings" in front())
         say("الرئيسية", 1_200)
 

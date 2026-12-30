@@ -9,7 +9,7 @@ class DirectTest {
 
     @Test fun theSettingsPages() {
         assertEquals(Direct.Page.WIFI to null, page("افتح إعدادات الواي فاي"))
-        assertEquals(Direct.Page.WIFI to null, page("افتح الواي فاي"))
+        assertEquals(Direct.Page.WIFI to true, page("افتح الواي فاي"))
         assertEquals(Direct.Page.WIFI to true, page("شغّل الواي فاي")); assertEquals(Direct.Page.WIFI to false, page("اقفل الواي فاي"))
         assertEquals(Direct.Page.BLUETOOTH to false, page("طفي البلوتوث")); assertEquals(Direct.Page.AIRPLANE to true, page("شغل وضع الطيران"))
         assertEquals(Direct.Page.BATTERY to null, page("افتح إعدادات البطارية")); assertEquals(Direct.Page.SOUND to null, page("إعدادات الصوت")); assertEquals(Direct.Page.NOTIFS to null, page("افتح إعدادات الإشعارات"))
@@ -18,6 +18,16 @@ class DirectTest {
         assertEquals(Cmd.OpenApp("الإعدادات"), p("افتح الإعدادات"))
         for (s in listOf("البطارية", "الإشعارات", "علي الصوت", "افتح الكاميرا", "افتح واتساب", "ولع المروحة", "طفي المروحة")) assertFalse(s, p(s) is Cmd.Page)
         Commands.homeDevices = setOf("واي فاي"); assertFalse("his own device of that name", p("اقفل الواي فاي") is Cmd.Page); Commands.homeDevices = emptySet()
+    }
+
+    @Test fun howThePhoneRings() {
+        for (s in listOf("الوضع الصامت", "فعّل الوضع الصامت", "خلي التلفون صامت", "سكت التلفون", "حول التلفون للوضع الصامت")) assertEquals(s, Cmd.Ringer("silent"), p(s))
+        for (s in listOf("الوضع العام", "فعّل الوضع العام", "اقفل الوضع الصامت", "الغي الصامت", "رجع التلفون للوضع العام")) assertEquals(s, Cmd.Ringer("normal"), p(s))
+        for (s in listOf("وضع الاهتزاز", "خلي التلفون هزاز")) assertEquals(s, Cmd.Ringer("vibrate"), p(s))
+        assertEquals(Cmd.Ringer("up"), p("علي صوت الرنين")); assertEquals(Cmd.Ringer("down"), p("وطي صوت الرنين"))
+        for (s in listOf("سكت الصوت", "علي الصوت", "وطي الصوت", "الوضع العادي", "وضع السيارة", "سكت الفيديو", "اقفل التلفون", "السلام العام")) assertFalse(s, p(s) is Cmd.Ringer)
+        assertEquals(Direct.Page.DARK to true, page("شغل الوضع الداكن")); assertEquals(Direct.Page.SAVER to true, page("شغل توفير البطارية"))
+        assertEquals("the level of the battery, as before", Cmd.Battery, p("البطارية كم")); assertEquals(Direct.Page.HOTSPOT to false, page("اقفل نقطة الاتصال")); assertEquals(Direct.Page.DATA to true, page("افتح البيانات"))
     }
 
     @Test fun placesAndTheStore() {
