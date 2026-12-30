@@ -1,73 +1,91 @@
-# زول — Zol
+<p align="center"><img src="docs/screens/cover.png" alt="زول: تحكّم في تلفونك بصوتك، بدون لمس" width="100%"></p>
 
-**مساعد صوتي مفتوح المصدر يعمل بالعربية (بما فيها اللهجة السودانية) والإنجليزية، لمن لا يستطيع استخدام يديه.**
-**An open-source voice assistant for Arabic (including Sudanese dialect) and English, built for people who cannot use their hands.**
+<h1 align="center">زول | Zol</h1>
 
-الهاتف والكمبيوتر، بلا اشتراكات، وأغلب الميزات تعمل بلا إنترنت.
-Phone and PC, no subscriptions, most features work offline.
+<p align="center">
+  <b>مساعد صوتي مجاني ومفتوح المصدر بالعربي السوداني، للناس الما بيقدروا يستعملوا يدينهم.</b><br>
+  A free, open-source Android voice assistant in Sudanese Arabic, for people who cannot use their hands.
+</p>
 
-> الحالة: مشروع تجريبي قيد التطوير. لم يُختبر على أجهزة كثيرة بعد. جرّبه مع مرافق قبل الاعتماد عليه، ولا تعتمد عليه وحده في حالات الطوارئ.
-> Status: experimental. Not tested on many devices yet. Try it with a helper first and never rely on it alone in an emergency.
+<p align="center">
+  <a href="https://github.com/tagotammo-netizen/zool-assistant/releases/latest"><img src="https://img.shields.io/github/v/release/tagotammo-netizen/zool-assistant?label=%D9%86%D8%B2%D9%91%D9%84%20%D8%A7%D9%84%D8%AA%D8%B7%D8%A8%D9%8A%D9%82%20%7C%20Download&style=for-the-badge&color=0D5F63" alt="نزّل التطبيق | Download"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-C9441F?style=for-the-badge" alt="GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/Android-8%2B-CDAA70?style=for-the-badge" alt="Android 8+">
+</p>
 
-## ماذا يفعل | What it does
+<p align="center"><a href="#بالعربي">بالعربي</a> · <a href="#english">English</a> · <a href="docs/USER_GUIDE_ar.md">دليل الأوامر</a></p>
 
-- يستمع دائماً ويستيقظ بكلمة **«زول»** ثم ينفذ الأمر: فتح التطبيقات، الاتصال، الرسائل والواتساب، التمرير، الضغط على الأزرار بالرقم أو بالشبكة.
-- قراءة الشاشة والمقالات والإشعارات بصوت عالٍ، والرد على الرسائل بالصوت.
-- الرد على المكالمات وإنهاؤها، الإملاء مع علامات الترقيم، التذكير بالدواء.
-- التحكم بالبيت الذكي عبر ESP32 (تشغيل، حالة الجهاز، تنبيهات صوتية).
-- أوضاع (سيارة، ليل)، كلمة سر صوتية للأوامر الحساسة، إبلاغ المرافق مع الموقع.
-- يتعلم من أخطائه: جمل غير مفهومة تُعلَّم مرة واحدة، وتدريب على صوتك.
-- التحكم بالرأس عبر الكاميرا الأمامية، مع كيبورد عربي كبير يُكتب بالراس واقتراحات كلمات تتعلّم من كتابتك.
-- مواقيت الصلاة بدون إنترنت، تلاوة القرآن (العفاسي، عبد الباسط، نورين محمد صديق)، أذكار الصباح والمسا، واتجاه القبلة بالبوصلة.
-- محادثة حية (Gemini Live): كلام عادي بلا كلمة نداء، يرى الشاشة وينفّذ، ويسأل قبل الإرسال والدفع.
-- أوضاع الهاتف بالصوت: الصامت والاهتزاز وعدم الإزعاج والواي فاي والبلوتوث والطيران والوضع الداكن، والخريطة والمتجر والنسخ واللصق.
-- يعلن المتصل ويسأل «أرد ولا أرفض؟»، ولا يستمع أثناء المكالمة.
-- لوحة كلام (AAC) للعبارات اليومية، والتحكم بزر أو زرّين (Switch Access).
-- الأمان: كشف السقوط، السؤال بعد ساعات بلا حركة، وأوامر المرافق من بعيد عبر ntfy.
-- يعمل مع النت الضعيف: استماع بدون نت، سور منزّلة، والواتساب يتحول إلى SMS.
-- معالج إعداد بالصوت، وإرشاد لكل نوع تلفون حتى لا يُقفل التطبيق في الخلفية، وتقرير مشكلة.
-- Hands-free control of any app, calling, messaging, reading the screen, dictation, reminders, smart-home control, a caregiver alert, and local learning of your own phrases.
+<p align="center">
+  <img src="docs/screens/listening.png" width="30%" alt="الشاشة الرئيسية وزول بيسمع | Home screen, listening">
+  <img src="docs/screens/features.png" width="30%" alt="شاشة الميزات | Features">
+  <img src="docs/screens/board.png" width="30%" alt="لوحة الكلام | Talking board">
+</p>
 
-## التنزيل | Download
+## بالعربي
 
-كل إصدار (tag يبدأ بـ v) يُبنى تلقائياً بـ GitHub Actions ويُنشر ملف APK في صفحة Releases، والتطبيق يعرض التحديث بنفسه.
-التوقيع: مفتاح واحد لكل النسخ (keystore.properties عند المطوّر، وأسرار KEYSTORE_BASE64 وKEYSTORE_PASSWORD وKEY_ALIAS وKEY_PASSWORD في GitHub)، ولا يُرفع المفتاح إلى git.
+قول «يا زول» وبعدها الأمر:
 
-## التثبيت | Install
-
-1. افتح المجلد في Android Studio، اضغط **Sync** ثم **Run ▶** على هاتفك.
-2. افتح التطبيق واتبع البطاقة الأولى: الأذونات، تفعيل خدمة **زول** في إمكانية الوصول، استثناء البطارية.
-3. قل: «زول افتح الواتساب».
-
-Open the folder in Android Studio, Sync, Run. Follow the setup card, then say: "Zol, open WhatsApp".
-
-المتطلبات: أندرويد 8+ (المكالمات تحتاج 9+ لإنهائها).
-
-## الاختياري | Optional
-
-| الميزة | ما يلزم |
+| داير | قول |
 |---|---|
-| التعرف دون إنترنت | حزمة صوت عربي من إعدادات Google (الخطوة 4 في البطاقة) |
-| استماع أدق للهجة (Gemini) | مفتاح مجاني من aistudio.google.com/apikey، وإنترنت |
-| الاستماع بدون نت (Omnilingual ASR) | تنزيل 365 ميقا من داخل زول، ورام 4 قيقا |
-| البيت الذكي | `esp32/jarvis_home/jarvis_home.ino` على لوحة ESP32 |
-| نسخة الكمبيوتر | `jarvis.py` (Python)، انظر مجلد `jarvis` |
+| تفتح وتشغّل | يا زول افتح يوتيوب · شغّل أول فيديو · وقّف الفيديو |
+| تتصل وترسل | يا زول اتصل بأحمد · أرسل لأحمد واتساب تقول وصلت |
+| ترد على مكالمة | زول بيقول ليك منو متصل ويسألك «أرد ولا أرفض؟» |
+| تتحكم في التلفون | يا زول اقفل الواي فاي · الوضع الصامت · علّي الصوت |
+| تكتب وتقرا | يا زول اكتب · اقرا الشاشة · اقرا الإشعارات |
+| تمشي وتلقى | يا زول وديني لسوق ليبيا · وين أقرب صيدلية |
 
-## الاختبارات | Tests
+وكمان:
 
-```
-./gradlew test                 # الهاتف
-python test_shared_cases.py    # الكمبيوتر: يفحص الجدول المشترك commands_cases.tsv
-```
+- **محادثة حية:** اتكلم عادي، وزول بيشوف الشاشة وينفّذ، ويسألك قبل الإرسال والدفع.
+- **بدون صوت:** تحكم بحركة الراس، أو بزر واحد، ولوحة كلام للعبارات اليومية.
+- **الأمان:** كشف السقوط، وتنبيه المرافق مع الموقع.
+- **بدون نت:** أوامر كتيرة، ومواقيت الصلاة، والأذكار، واتجاه القبلة. والاستماع بدون نت بعد تنزيل حزمة 365 ميقا، ومحتاج رام 4 قيقا.
 
-## الخصوصية | Privacy
+### التثبيت
 
-الصوت يُعالج على الهاتف إن فعّلت الاستماع بدون نت، وإلا يستخدم خدمة التعرف في Google. إن فعّلت الاستماع عن طريق Gemini تُرسل كل جملة تُقال قرب الهاتف إلى Google، وقد تستعملها في الخطة المجانية لتحسين منتجاتها. لا يرسل المشروع شيئاً إلى خادم خاص به. محتوى الشاشة وصورتها يُرسلان إلى خدمة الذكاء فقط إن سمحت بذلك في الإعدادات أو بدأت المحادثة الحية. زول معلن لأندرويد كأداة إمكانية وصول (isAccessibilityTool) لأنه مصنوع لمن لا يستطيع استخدام يديه، ولذلك يرى الأزرار التي تخفيها بعض التطبيقات عن غير هذه الأدوات؛ والشاشة التي فيها مثل ذلك لا يُرسل منها شيء.
-Audio is processed on the phone when you enable offline listening; otherwise Google's recogniser is used. With Gemini listening on, every sentence said near the phone goes to Google, which may use it to improve its products on the free tier. Screen text and pictures go to the smart service only if you allow it in settings or start the live conversation. Zol declares itself an accessibility tool (isAccessibilityTool); a screen that holds anything its app marked for such tools only is never sent. The project has no server of its own.
+1. نزّل ملف `zol-v….apk` من [آخر إصدار](https://github.com/tagotammo-netizen/zool-assistant/releases/latest) وافتحو. لو التلفون سألك عن التثبيت من مصدر غير معروف، اسمح.
+2. افتح زول واتبع الخطوات: الأذونات، وتفعيل خدمة زول في إمكانية الوصول.
+3. لفهم أحسن للهجة: خت مفتاح Gemini مجاني من [هنا](https://aistudio.google.com/apikey) (اختياري، ومحتاج نت).
+4. قول: «يا زول افتح الواتساب».
 
-## المساهمة | Contribute
+> **تنبيه:** زول لسه تجريبي وما اتجرب على تلفونات كتيرة. جرّبو مع مرافق أول، وما تعتمد عليهو براهو في الطوارئ.
 
-نحتاج: مستخدمين يجرّبون، جمل بلهجات عربية مختلفة (زر «تصدير جملي» في الإعدادات)، ومراجعة الكود.
-We need testers, dialect phrases (use "Export my phrases" in settings), and code review.
+### الخصوصية
 
-الرخصة المقترحة: GPL-3.0. Suggested licence: GPL-3.0.
+- ما في حسابات ولا إعلانات، والمشروع ما عندو خادم خاص بيهو.
+- **الصوت:** بيتعالج في التلفون لو فعّلت الاستماع بدون نت، وإلا بيمشي لخدمة Google. ومع Gemini، كل جملة بتتقال قريب من التلفون بتترسل لـ Google، وممكن تستعملها في الخطة المجانية لتحسين منتجاتها.
+- **الشاشة:** نصها وصورتها بيترسلو لخدمة الذكاء بس لو سمحت بكدا أو بدأت المحادثة الحية.
+- **أداة إمكانية وصول:** زول معلن لأندرويد كدا (`isAccessibilityTool`)، فبيشوف أزرار بعض التطبيقات بتخفيها من غيرو. وأي شاشة فيها حاجة زي دي ما بيترسل منها شي.
+
+### ساعدنا
+
+- **جرّب وقول لينا:** افتح [بلاغ جديد](https://github.com/tagotammo-netizen/zool-assistant/issues/new/choose) واكتب نوع تلفونك والحصل.
+- **علّم زول لهجتك:** من الإعدادات «تصدير جملي»، أو شوف [مجلد اللهجات](dialects/README.md).
+- **مطوّر؟** الكود Kotlin، ومراجعتك مرحب بيها.
+- **عجبك المشروع؟** نجمة ⭐ فوق بتساعد ناس تانين يلقوهو.
+
+## English
+
+Zol lets you run an Android phone by voice in Sudanese Arabic, with basic English support. It is made first for people with motor disabilities.
+
+- **Voice control of any app:** open, scroll, press buttons by name or number, dictate, read the screen aloud.
+- **Calls and messages:** says who is calling and asks whether to answer; sends SMS and WhatsApp.
+- **Live conversation (Gemini Live):** talk naturally; it sees the screen and acts, and asks before sending or paying.
+- **Phone settings by voice:** Wi-Fi, silent mode, do not disturb, dark theme and more.
+- **Without voice:** head pointer, one- or two-switch access, and a talking board.
+- **Safety:** fall detection and caregiver alerts with location.
+- **Offline:** many commands work with no internet; offline listening needs a 365 MB download and 4 GB of RAM.
+
+**Install:** download the APK from the [latest release](https://github.com/tagotammo-netizen/zool-assistant/releases/latest), open it, and follow the setup card. Android 8 or newer. A free [Gemini key](https://aistudio.google.com/apikey) is optional and improves dialect understanding.
+
+**Status:** experimental, not tested on many devices. Try it with a helper first and never rely on it alone in an emergency.
+
+**Privacy:** no accounts, no ads, no server of our own. Audio stays on the phone with offline listening; otherwise Google's recogniser is used. With Gemini listening on, every sentence said near the phone goes to Google, which may use it to improve its products on the free tier. Screen text and pictures are sent only if you allow it or start the live conversation. Zol declares itself an accessibility tool (`isAccessibilityTool`); a screen holding anything its app marked for such tools only is never sent.
+
+**Build:** open the folder in Android Studio, sync and run. Tests: `./gradlew testDebugUnitTest`. The full suite also runs on emulated phones in GitHub Actions.
+
+**Contribute:** testers, dialect phrases ([dialects](dialects/README.md)) and code review are all welcome. If you find Zol useful, a star helps others find it.
+
+## الرخصة | License
+
+[GPL-3.0](LICENSE)
