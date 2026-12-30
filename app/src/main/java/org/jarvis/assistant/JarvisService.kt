@@ -4069,8 +4069,8 @@ class JarvisService : AccessibilityService() {
 
     internal fun screenText(limit: Int = 3500): String {
         val out = StringBuilder()
-        for (node in screenNodes(2500)) {
-            if (!node.isVisibleToUser || node.isPassword || hiddenFromCloud(node)) continue
+        for (node in cloudNodes().first) {
+            if (!node.isVisibleToUser || node.isPassword) continue
             val text = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
             if (text.length < 2) continue
             if (out.length + text.length > limit) break
@@ -4089,6 +4089,7 @@ class JarvisService : AccessibilityService() {
         val mine = orders
         screenConsent()?.let { return it }
         val screen = screenText()
+        if (screen.isBlank() && hiddenOnScreen()) return t("الشاشة دي خاصة، والتطبيق طالب ما تطلع من التلفون. ما برسلها.", "This screen is private; I do not send it.")
         if (screen.isBlank()) return t("لا يوجد نص في الشاشة.", "There is no text on screen.")
         val system = "You answer questions about what is on an Android screen. Use only the screen text. Answer in at most two short sentences, " +
             "in the same language and dialect as the question. If the answer is not on the screen, say so."
@@ -4290,6 +4291,7 @@ class JarvisService : AccessibilityService() {
         while (queue.isNotEmpty() && seen < 20) {
             val n = queue.removeFirst()
             seen++
+            if (hiddenFromCloud(n)) continue
             if (n !== node && agentLabel(n).isNotEmpty()) return ""
             for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
         }
@@ -4304,6 +4306,7 @@ class JarvisService : AccessibilityService() {
         while (queue.isNotEmpty() && seen < 40) {
             val n = queue.removeFirst()
             seen++
+            if (hiddenFromCloud(n)) continue
             if (n !== node && agentLabel(n).isNotEmpty()) return true
             for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
         }
@@ -4348,7 +4351,7 @@ class JarvisService : AccessibilityService() {
      */
     private fun hiddenFromCloud(node: AccessibilityNodeInfo) = Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive
 
-    internal fun hiddenOnScreen(): Boolean = Build.VERSION.SDK_INT >= 34 && screenNodes(2500).any { it.isVisibleToUser && hiddenFromCloud(it) }
+    internal fun hiddenOnScreen(): Boolean = Build.VERSION.SDK_INT >= 34 && cloudNodes().second
 
     private fun agentObserve(): List<Agent.Item> {
         val items = ArrayList<Agent.Item>()
@@ -4357,12 +4360,11 @@ class JarvisService : AccessibilityService() {
         val marks = ArrayList<Rect?>()
         val whole = screenBounds()
         var secret = false
-        var hidden = false
+        val (visible, hidden) = cloudNodes()
         var nameless = 0
-        for (node in screenNodes(2500)) {
+        for (node in visible) {
             if (!node.isVisibleToUser) continue
             if (node.isPassword) { secret = true; continue }
-            if (hiddenFromCloud(node)) { hidden = true; continue }
             var label = agentLabel(node)
             var kind = when { node.isEditable -> "edit"; node.isClickable -> "button"; else -> "text" }
             if (label.isEmpty() && kind == "button") label = idWords(node)
@@ -6832,19 +6834,26 @@ class JarvisService : AccessibilityService() {
     }
 
     /** Every node of the app on screen (breadth first), at most [limit] of them. */
-    private fun screenNodes(limit: Int = 5000): List<AccessibilityNodeInfo> {
+    private fun screenNodes(limit: Int = 5000): List<AccessibilityNodeInfo> = walkScreen(limit, false).first
+
+    /** The same without what is private, and whether something private is there. All that stands inside a private box is private, marked or not. */
+    private fun cloudNodes(limit: Int = 2500): Pair<List<AccessibilityNodeInfo>, Boolean> = walkScreen(limit, true)
+
+    private fun walkScreen(limit: Int, forCloud: Boolean): Pair<List<AccessibilityNodeInfo>, Boolean> {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         val roots: List<AccessibilityNodeInfo> = try {
             windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.mapNotNull { it.root }
         } catch (_: Exception) { emptyList() }
         if (roots.isNotEmpty()) queue.addAll(roots) else rootInActiveWindow?.let { queue.add(it) }
         val out = ArrayList<AccessibilityNodeInfo>()
+        var hidden = false
         while (queue.isNotEmpty() && out.size < limit) {
             val node = queue.removeFirst()
+            if (forCloud && hiddenFromCloud(node)) { hidden = hidden || node.isVisibleToUser; continue }
             out.add(node)
             for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
         }
-        return out
+        return out to hidden
     }
 
     private fun nameOf(node: AccessibilityNodeInfo) =
