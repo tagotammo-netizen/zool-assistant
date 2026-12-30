@@ -4334,6 +4334,11 @@ class JarvisService : AccessibilityService() {
     }
 
     /** Call [done] when the screen has come to rest, instead of after a fixed time. */
+    private var openedOver = ""
+
+    /** An app was just asked for and the old screen is still there: a slow phone, not yet the screen to look at. */
+    private fun stillOpening(): Boolean = lastApp.let { it != null && it != openedOver && SystemClock.elapsedRealtime() - lastAppAt < 8_000 && inFront() == openedOver }
+
     private fun whenSettled(done: () -> Unit) {
         val settle = Settle(SystemClock.elapsedRealtime())
         val look = object : Runnable {
@@ -4400,6 +4405,7 @@ class JarvisService : AccessibilityService() {
 
     private fun agentTick() {
         if (!agentOn) return
+        if (stillOpening()) { val run = agentRun; main.postDelayed({ if (run == agentRun && agentOn) whenSettled { if (run == agentRun && agentOn) agentTick() } }, 300); return }
         agentSink?.let { sink ->                             // the live conversation asked for this one step
             agentSink = null
             val did = agentDone.lastOrNull().orEmpty()
@@ -7170,6 +7176,7 @@ class JarvisService : AccessibilityService() {
         val app = apps[index]
         val intent = packageManager.getLaunchIntentForPackage(app.activityInfo.packageName)
             ?: return t("لم أستطع فتح التطبيق.", "I could not open the app.")
+        openedOver = inFront()
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         lastApp = app.activityInfo.packageName
         lastAppAt = SystemClock.elapsedRealtime()

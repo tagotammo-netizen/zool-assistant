@@ -637,8 +637,10 @@ class PhoneTest {
             say("اقفل وضع الطيران", 500); wait("Not off", 30_000) { !air() && history().any { "قفلت وضع الطيران" in it } }
         } finally { sh("cmd connectivity airplane-mode disable") }
         fun night() = "yes" in sh("cmd uimode night")
-        say("شغل الوضع الداكن", 500); wait("Not dark: ${sh("cmd uimode night")}", 30_000) { night() }; SystemClock.sleep(2_500)
-        say("اقفل الوضع الداكن", 500); wait("Still dark", 30_000) { !night() }; SystemClock.sleep(1_500)
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            say("شغل الوضع الداكن", 500); wait("Not dark: ${sh("cmd uimode night")}", 30_000) { night() }; SystemClock.sleep(2_500)
+            say("اقفل الوضع الداكن", 500); wait("Still dark", 30_000) { !night() }; SystemClock.sleep(1_500)
+        }
         say("افتح إعدادات البلوتوث", 1_500); assertTrue(front(), "settings" in front())
         say("الرئيسية", 1_200)
 
