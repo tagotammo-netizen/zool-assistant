@@ -7466,8 +7466,13 @@ class JarvisService : AccessibilityService() {
         return ""
     }
 
-    private fun closeApp(): String {
+    private fun closeApp(again: Boolean = false): String {
         val pkg = inFront()
+        // just after going from one app to another Android may still name the screen before: looked at once more
+        if ((pkg.isEmpty() || pkg in launchers) && !again) {
+            main.postDelayed({ closeApp(true).let { if (it.isNotEmpty()) respond(it) } }, 900)
+            return ""
+        }
         if (pkg.isEmpty() || pkg in launchers) return t("ما في تطبيق مفتوح قدامك.", "No app is open.")
         val name = appName(pkg)
         if (pkg == packageName || !performGlobalAction(GLOBAL_ACTION_RECENTS)) {
