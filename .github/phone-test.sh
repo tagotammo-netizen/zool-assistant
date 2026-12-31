@@ -4,10 +4,14 @@ mkdir -p phone-out
 adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb logcat -c
+adb root; adb wait-for-device; sleep 3
+KEYS=$(adb shell getevent -pl 2>/dev/null | tr -d '\r' | awk '/add device/{d=$4} /KEY_VOLUMEDOWN/{print d; exit}')
+echo "::notice title=keys::${KEYS:-none} $(adb shell id -u)"
 # the test asks for a real phone call by writing in the log
-(adb logcat -T 1 -s ZolCall:I | while read -r l; do case "$l" in *RING*) adb emu gsm call 5551234 ;; *HANG*) adb emu gsm cancel 5551234 ;; KEY*|*" KEY "*) set -- ${l##*KEY }; adb emu event send EV_KEY:$1:1 EV_SYN:0:0; sleep "$2"; adb emu event send EV_KEY:$1:0 EV_SYN:0:0 ;; esac; done) > phone-out/calls.txt 2>&1 &
+(adb logcat -T 1 -s ZolCall:I | while read -r l; do case "$l" in *RING*) adb emu gsm call 5551234 </dev/null ;; *HANG*) adb emu gsm cancel 5551234 </dev/null ;; *" KEY "*) set -- ${l##*" KEY "}; adb shell "sendevent $KEYS 1 $1 1; sendevent $KEYS 0 0 0; sleep $2; sendevent $KEYS 1 $1 0; sendevent $KEYS 0 0 0" </dev/null; echo "key $1 $2: $?" ;; esac; done) > phone-out/calls.txt 2>&1 &
 adb shell am instrument -w org.jarvis.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee phone-out/result.txt
 adb logcat -d > phone-out/logcat.txt
+echo "::notice title=calls::$(tail -n 40 phone-out/calls.txt | tr '\r\n' '; ' | cut -c1-1500)"
 adb logcat -b events -d > phone-out/events.txt
 for f in $(adb shell 'ls /sdcard/Download/zol-*.png' | tr -d '\r'); do adb pull "$f" phone-out/ > /dev/null; done
 # what failed goes on the build's page as notes, so it can be read without downloading anything
