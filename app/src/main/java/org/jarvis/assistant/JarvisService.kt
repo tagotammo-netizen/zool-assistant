@@ -100,6 +100,7 @@ class JarvisService : AccessibilityService() {
         internal var testChat: Int? = null
         internal var testRinging = false
         internal var testCall: Boolean? = null
+        private const val VOLUME_HOLD_MS = 550L
         private const val RING_BREATH_MS = 3_500L                // time to say "رد" before the ringtone is loud again
         private const val RING_QUIET_MAX_MS = 12_000L
         var onLog: ((String) -> Unit)? = null
@@ -282,21 +283,50 @@ class JarvisService : AccessibilityService() {
     override fun onInterrupt() {}
 
     private var volumeHeld = false
-    private var volumeDown = false
-    private val volumeHold = Runnable { volumeHeld = true; heldToTalk() }
+    private var volumePressed = 0L                        // when the press began, by the key's own clock; 0: not pressed
+    private var volumeWas = -1
+    private val volumeHold = Runnable { volumeIsHeld() }
 
-    /** Volume down: a short press lowers the sound as always; holding it calls Zol, or silences him while he talks. */
-    internal fun volumeKey(down: Boolean, first: Boolean): Boolean {
+    /**
+     * Volume down: holding it calls Zol, or silences him while he talks. The key is only watched and never taken: the phone lowers the
+     * sound itself, one press one step. (Taking the key and lowering the sound from here made one press many steps on a HONOR.)
+     * [pressed] and [now] are the key's own times, so a hold is known also when the news of it came late.
+     */
+    internal fun volumeKey(down: Boolean, pressed: Long, now: Long) {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
         if (down) {
-            if (first) { volumeHeld = false; volumeDown = true; main.removeCallbacks(volumeHold); main.postDelayed(volumeHold, 550) }
-            return volumeDown
+            if (volumePressed == pressed) return
+            volumePressed = pressed; volumeHeld = false
+            volumeWas = try { audio.getStreamVolume(AudioManager.STREAM_MUSIC) } catch (_: Exception) { -1 }
+            main.removeCallbacks(volumeHold); main.postDelayed(volumeHold, maxOf(0L, VOLUME_HOLD_MS - (SystemClock.uptimeMillis() - pressed)))
+            return
         }
-        if (!volumeDown) return false
-        volumeDown = false
+        if (volumePressed == 0L) return
         main.removeCallbacks(volumeHold)
-        if (!volumeHeld) (getSystemService(AUDIO_SERVICE) as AudioManager)
-            .adjustSuggestedStreamVolume(AudioManager.ADJUST_LOWER, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI)
-        return true
+        val was = volumeWas; val late = SystemClock.uptimeMillis() - now
+        if (!volumeHeld && now - pressed >= VOLUME_HOLD_MS) volumeIsHeld()
+        volumePressed = 0L
+        if (volumeHeld) { main.postDelayed({ volumeBack(was) }, 150); return }
+        // for the report: a press that did more than one step
+        main.postDelayed({
+            val after = try { audio.getStreamVolume(AudioManager.STREAM_MUSIC) } catch (_: Exception) { was }
+            if (volumePressed == 0L && was - after > 1) log("زر الصوت: ضغطة ${now - pressed}ms نزّلت من $was لـ $after (وصلت متأخرة ${late}ms)")
+        }, 300)
+    }
+
+    private fun volumeIsHeld() {
+        if (volumeHeld) return
+        volumeHeld = true
+        val was = volumeWas; val began = SystemClock.uptimeMillis()
+        // while it is held the phone goes on lowering: put back until it is let go
+        val keep = object : Runnable { override fun run() { volumeBack(was); if (volumePressed != 0L && SystemClock.uptimeMillis() - began < 6_000) main.postDelayed(this, 80) } }
+        keep.run()
+        heldToTalk()
+    }
+
+    private fun volumeBack(was: Int) {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        try { if (was >= 0 && audio.getStreamVolume(AudioManager.STREAM_MUSIC) < was) audio.setStreamVolume(AudioManager.STREAM_MUSIC, was, 0) } catch (_: Exception) {}
     }
 
     private fun heldToTalk() {
@@ -319,7 +349,10 @@ class JarvisService : AccessibilityService() {
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && prefs.getBoolean("volume_talk", true) &&
             !(switches?.running == true && prefs.getBoolean("switch_volume", false)) &&
             (getSystemService(AUDIO_SERVICE) as AudioManager).mode == AudioManager.MODE_NORMAL)      // never in the way of a call
-            return volumeKey(event.action == KeyEvent.ACTION_DOWN, event.repeatCount == 0)
+        {
+            volumeKey(event.action == KeyEvent.ACTION_DOWN, event.downTime, event.eventTime)
+            return false
+        }
         val control = switches ?: return false
         if (!control.running) return false
         val key = SwitchScan.keyOf(event.keyCode, prefs.getString("switch_mode", "off") == "one", prefs.getBoolean("switch_volume", false))

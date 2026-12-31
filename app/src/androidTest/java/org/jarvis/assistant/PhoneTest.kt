@@ -358,33 +358,30 @@ class PhoneTest {
     /** The phone's own keys, pressed as hardware from the computer beside it. (Keys sent by "input keyevent" go around the service.) */
     private fun realKey(name: Int, seconds: String) { android.util.Log.i("ZolCall", " KEY $name $seconds"); SystemClock.sleep(((seconds.toDouble() + 2.0) * 1000).toLong()) }
 
-    @Test fun h755_diagnoseKeys() {
-        val audio = app.getSystemService(android.media.AudioManager::class.java); val m = android.media.AudioManager.STREAM_MUSIC
-        val s = JarvisService.instance!!; val out = StringBuilder("max=${audio.getStreamMaxVolume(m)} ")
-        fun from(v: Int, what: String, go: () -> Unit) { inst.runOnMainSync { s.stopListening() }; audio.setStreamVolume(m, v, 0); SystemClock.sleep(600); go(); out.append("$what: $v->${audio.getStreamVolume(m)} listening=${s.listening}; ") }
-        fun busy(ms: Long) = android.os.Handler(android.os.Looper.getMainLooper()).let { h -> Thread { val end = SystemClock.elapsedRealtime() + 3_000; while (SystemClock.elapsedRealtime() < end) { h.post { SystemClock.sleep(ms) }; SystemClock.sleep(ms + 30) } }.start() }
-        from(8, "down") { realKey(114, "0.1") }; from(8, "up") { realKey(115, "0.1") }; from(8, "hold") { realKey(114, "1.2") }
-        for (ms in listOf(300L, 600L, 900L)) { from(8, "down busy$ms") { busy(ms); realKey(114, "0.1"); SystemClock.sleep(1_500) }; from(8, "up busy$ms") { busy(ms); realKey(115, "0.1"); SystemClock.sleep(1_500) } }
-        inst.runOnMainSync { s.stopListening() }
-        fail("KEYS $out")
-    }
-
     @Test fun h76_volumeKey() {
-        val audio = app.getSystemService(android.media.AudioManager::class.java)
+        val audio = app.getSystemService(android.media.AudioManager::class.java); val m = android.media.AudioManager.STREAM_MUSIC
         val s = JarvisService.instance!!
-        inst.runOnMainSync { s.stopListening(); audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 6, 0) }
-        fun volumes() = listOf(3, 2, 5, 1, 4).map { audio.getStreamVolume(it) }
-        val before = volumes()
-        inst.runOnMainSync { s.volumeKey(true, true) }; SystemClock.sleep(100); inst.runOnMainSync { s.volumeKey(false, true) }
-        SystemClock.sleep(500)
-        assertFalse("a short press is only the volume", s.listening)
-        android.util.Log.i("ZolTest", "volumes $before -> ${volumes()}")
-        val then = volumes()
-        inst.runOnMainSync { s.volumeKey(true, true) }; SystemClock.sleep(900); inst.runOnMainSync { s.volumeKey(false, true) }
-        SystemClock.sleep(600)
-        assertTrue("held: Zol listens", s.listening)
-        assertEquals("held: the volume stays", then, volumes())
+        fun level() = audio.getStreamVolume(m)
+        fun press(key: Int, seconds: String = "0.1") = realKey(key, seconds)
+        inst.runOnMainSync { s.stopListening() }; audio.setStreamVolume(m, 8, 0); SystemClock.sleep(500)
+        press(114)                                        // the first press may only bring up the phone's volume panel
+        val shown = level(); assertTrue("one press: 8 -> $shown", shown in 7..8)
+        press(114); assertEquals("one press, one step", shown - 1, level())
+        press(114); assertEquals("and again", shown - 2, level())
+        press(115); assertEquals("up as well", shown - 1, level())
+        press(115); assertEquals(shown, level())
+        assertFalse("short presses are only the volume", s.listening)
+        val before = level()
+        press(114, "1.3"); assertTrue("held: Zol listens", s.listening); assertEquals("held: the sound is as it was", before, level())
         inst.runOnMainSync { s.stopListening() }
+        // Zol is busy just then: the hold is still known, by the key's own clock
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ SystemClock.sleep(1_800) }, 100)
+        press(114, "1.0"); SystemClock.sleep(1_000)
+        assertTrue("held while Zol was busy", s.listening); assertEquals("the sound came back", before, level())
+        inst.runOnMainSync { s.stopListening() }
+        // the sound is off: holding still calls him
+        audio.setStreamVolume(m, 0, 0); SystemClock.sleep(500); press(114, "1.0"); assertTrue("held with no sound", s.listening)
+        inst.runOnMainSync { s.stopListening() }; audio.setStreamVolume(m, 6, 0)
         healthy("volume key")
     }
 
