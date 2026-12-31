@@ -355,6 +355,20 @@ class PhoneTest {
         healthy("nameless")
     }
 
+    /** The phone's own keys, pressed as hardware from the computer beside it. (Keys sent by "input keyevent" go around the service.) */
+    private fun realKey(name: String, seconds: String) { android.util.Log.i("ZolCall", "KEY $name $seconds"); SystemClock.sleep(((seconds.toDouble() + 2.0) * 1000).toLong()) }
+
+    @Test fun h755_diagnoseKeys() {
+        val audio = app.getSystemService(android.media.AudioManager::class.java); val m = android.media.AudioManager.STREAM_MUSIC
+        val s = JarvisService.instance!!; val out = StringBuilder("max=${audio.getStreamMaxVolume(m)} ")
+        fun from(v: Int, what: String, go: () -> Unit) { inst.runOnMainSync { s.stopListening() }; audio.setStreamVolume(m, v, 0); SystemClock.sleep(600); go(); out.append("$what: $v->${audio.getStreamVolume(m)} listening=${s.listening}; ") }
+        fun busy(ms: Long) = android.os.Handler(android.os.Looper.getMainLooper()).let { h -> Thread { val end = SystemClock.elapsedRealtime() + 3_000; while (SystemClock.elapsedRealtime() < end) { h.post { SystemClock.sleep(ms) }; SystemClock.sleep(ms + 30) } }.start() }
+        from(8, "down") { realKey("KEY_VOLUMEDOWN", "0.1") }; from(8, "up") { realKey("KEY_VOLUMEUP", "0.1") }; from(8, "hold") { realKey("KEY_VOLUMEDOWN", "1.2") }
+        for (ms in listOf(300L, 600L, 900L)) { from(8, "down busy$ms") { busy(ms); realKey("KEY_VOLUMEDOWN", "0.1"); SystemClock.sleep(1_500) }; from(8, "up busy$ms") { busy(ms); realKey("KEY_VOLUMEUP", "0.1"); SystemClock.sleep(1_500) } }
+        inst.runOnMainSync { s.stopListening() }
+        fail("KEYS $out")
+    }
+
     @Test fun h76_volumeKey() {
         val audio = app.getSystemService(android.media.AudioManager::class.java)
         val s = JarvisService.instance!!

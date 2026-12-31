@@ -5,7 +5,7 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb logcat -c
 # the test asks for a real phone call by writing in the log
-(adb logcat -T 1 -s ZolCall:I | while read -r l; do case "$l" in *RING*) adb emu gsm call 5551234 ;; *HANG*) adb emu gsm cancel 5551234 ;; esac; done) > phone-out/calls.txt 2>&1 &
+(adb logcat -T 1 -s ZolCall:I | while read -r l; do case "$l" in *RING*) adb emu gsm call 5551234 ;; *HANG*) adb emu gsm cancel 5551234 ;; KEY*|*" KEY "*) set -- ${l##*KEY }; adb emu event send EV_KEY:$1:1 EV_SYN:0:0; sleep "$2"; adb emu event send EV_KEY:$1:0 EV_SYN:0:0 ;; esac; done) > phone-out/calls.txt 2>&1 &
 adb shell am instrument -w org.jarvis.assistant.test/androidx.test.runner.AndroidJUnitRunner | tee phone-out/result.txt
 adb logcat -d > phone-out/logcat.txt
 adb logcat -b events -d > phone-out/events.txt
