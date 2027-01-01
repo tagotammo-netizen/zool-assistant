@@ -33,4 +33,11 @@
     </style>
 
     <style name="Theme.Jarvis" parent="Base.Theme.Jarvis" />
+    <!-- a card over the app the person is in -->
+    <style name="Theme.Jarvis.Card" parent="Base.Theme.Jarvis">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

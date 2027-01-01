@@ -103,6 +103,19 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- "اسأل زول" in the menu of marked text, in any app -->
+        <activity
+            android:name=".AskTextActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="اسأل زول"
+            android:theme="@style/Theme.Jarvis.Card">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".FeaturesActivity"
             android:exported="false"

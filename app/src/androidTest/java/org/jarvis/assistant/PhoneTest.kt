@@ -682,6 +682,46 @@ class PhoneTest {
         healthy("straight there")
     }
 
+    /** Words marked in any app: Zol is in the menu, answers on a card by finger and by voice, and gives the corrected words back. */
+    @Test fun h7977_askAboutMarkedWords() {
+        val menu = app.packageManager.queryIntentActivities(Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain"), 0)
+        assertTrue("Zol is not in the menu", menu.any { it.activityInfo.packageName == app.packageName && it.loadLabel(app.packageManager).toString() == "اسأل زول" })
+        val server = java.net.ServerSocket(0); val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) {
+                val c = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    c.soTimeout = 700; val got = java.io.ByteArrayOutputStream(); val b = ByteArray(8192)
+                    try { while (true) { val n = c.getInputStream().read(b); if (n < 0) break; got.write(b, 0, n) } } catch (_: java.net.SocketTimeoutException) {}
+                    val body = got.toString("UTF-8"); asked.add(body)
+                    val words = if ("Correct the spelling" in body) "مرحباً يا أحمد" else if ("Explain the text" in body) "يعني الموعد اتأجل" else "رد"
+                    val answer = """{"candidates":[{"content":{"parts":[{"text":"$words"}]},"finishReason":"STOP"}]}""".toByteArray()
+                    c.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(answer); flush() }
+                } catch (_: Exception) {} finally { c.close() }
+            }
+        }
+        JarvisService.testServer = server.localPort; JarvisService.testChat = server.localPort
+        prefs.edit().putString("gemini_key", "AIzaSyTestTestTestTestTestTestTestTestT").putBoolean("ai_gemini", true).commit()
+        fun card(words: String, readOnly: Boolean) = inst.startActivitySync(Intent(Intent.ACTION_PROCESS_TEXT).setClass(app, AskTextActivity::class.java).setType("text/plain").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(Intent.EXTRA_PROCESS_TEXT, words).putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, readOnly)) as AskTextActivity
+        try {
+            val a = card("تم تأجيل الموعد", true); wait("The card is not up", 5_000) { AskTextActivity.current === a }
+            SystemClock.sleep(800); assertEquals("opening it sends nothing", 0, asked.size)
+            inst.runOnMainSync { JarvisService.history.clear(); JarvisService.instance!!.handleText("اشرحو") }
+            wait("No explanation", 12_000) { a.result == "يعني الموعد اتأجل" }
+            assertTrue("تم تأجيل الموعد" in asked.toList().last()); SystemClock.sleep(700); shot("15-ask")
+            assertTrue("the words are not kept: ${history()}", history().none { "الموعد" in it })
+            inst.runOnMainSync { JarvisService.instance!!.handleText("اقفل") }; wait("It did not close", 5_000) { a.isFinishing }
+
+            val b = card("مرحبن يا احمد", false); wait("The card is not up", 5_000) { AskTextActivity.current === b }
+            inst.runOnMainSync { JarvisService.instance!!.handleText("صلّح الكتابة") }; wait("Not corrected", 12_000) { b.result == "مرحباً يا أحمد" }
+            inst.runOnMainSync { JarvisService.instance!!.handleText("بدّلو") }; wait("Not given back", 5_000) { b.replaced == "مرحباً يا أحمد" && b.isFinishing }
+        } finally {
+            server.close(); JarvisService.testServer = null; JarvisService.testChat = null; prefs.edit().remove("gemini_key").remove("ai_gemini").commit()
+        }
+        healthy("marked words")
+    }
+
     /** The look: pictures for the eye of whoever builds it. */
     @Test fun h798_theLook() {
         open(MainActivity::class.java)

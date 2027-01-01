@@ -178,6 +178,9 @@ jobs:
       - name: Screen 14-place
         if: ${{ !cancelled() && matrix.api == 36 }}
         run: python3 .github/shot.py 14-place
+      - name: Screen 15-ask
+        if: ${{ !cancelled() && matrix.api == 36 }}
+        run: python3 .github/shot.py 15-ask
       - name: Screen 13-board
         if: ${{ !cancelled() && matrix.api == 36 }}
         run: python3 .github/shot.py 13-board

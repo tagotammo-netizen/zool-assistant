@@ -2352,6 +2352,27 @@ class JarvisService : AccessibilityService() {
     }
 
     /** Arabic into English, anything else into Sudanese Arabic; said aloud in that language. */
+    // ---- "اسأل زول" on marked words: the card asks, this answers. None of it goes into the history or the report.
+
+    internal fun readAloud(text: String) {
+        stopTalking()
+        say(startReading(chunksOf(text.split('\n').map { it.trim() }.filter { it.isNotEmpty() })))
+    }
+
+    internal fun quietReading() { if (speaking() || reading) { stopTalking(); readQueue.clear() } }
+
+    /** [done] gets the answer, or nothing and the reason in words. */
+    internal fun askAbout(system: String, text: String, done: (String, String) -> Unit) {
+        if (!aiReady()) { done("", t("دي محتاجة الذكاء السحابي. حط مفتاح Gemini من الإعدادات ← الاستماع.", "This needs the smart service: add a Gemini key in the settings.")); return }
+        var over = false
+        val slow = Runnable { if (!over) { over = true; done("", t("النت بطيء، وما جاني رد. جرّب تاني.", "The internet is slow and no answer came. Try again.")) } }
+        main.postDelayed(slow, 25_000)
+        Thread {
+            val out = try { AskText.answer(cloudChat(system, text, 900)) } catch (_: Exception) { "" }
+            main.post { if (!over) { over = true; main.removeCallbacks(slow); done(out, t("ما جاني رد من خدمة الذكاء. جرّب بعد شوية.", "No answer came. Try again in a while.")) } }
+        }.start()
+    }
+
     private fun translateOnce(text: String): String {
         if (!aiReady()) return t("الترجمة محتاجة الذكاء السحابي. حط مفتاح Gemini من الإعدادات ← الاستماع.", "Translation needs the smart server.")
         val to = Fun.translateTo(text)
@@ -5071,6 +5092,7 @@ class JarvisService : AccessibilityService() {
         if (text.isNotBlank()) orders++                    // an answer still on its way belongs to the sentence before
         writeAsked = false
         if (text.isNotBlank() && secretPending == null) noteBefore("The person said: $text")
+        if (text.isNotBlank() && pending == null && AskTextActivity.current?.said(text) == true) return
         if (text.isNotBlank() && readControl(text)) return
         main.removeCallbacks(readAdvance)
         val question = pending?.takeIf { SystemClock.elapsedRealtime() < pendingUntil }
