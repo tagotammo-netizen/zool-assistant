@@ -129,6 +129,10 @@ sealed class Cmd {
     data class WorldTime(val city: String) : Cmd()
     data class Measure(val amount: Double, val from: String, val to: String) : Cmd()
     object Storage : Cmd()
+    /** What the person wants known about one app; an empty [app] is the one in front. */
+    data class NoteAdd(val app: String, val text: String) : Cmd()
+    data class NoteList(val app: String) : Cmd()
+    data class NoteClear(val app: String, val last: Boolean = false) : Cmd()
     /** The phone's own ringing: silent, vibrate, normal. */
     data class Ringer(val how: String) : Cmd()
     object CloseAll : Cmd()
@@ -841,6 +845,17 @@ object Commands {
         }
     }
 
+    /** The names of the apps on this phone, as the service found them. */
+    @Volatile var appNames: Set<String> = emptySet()
+
+    private fun isApp(name: String): Boolean {
+        val n = normalize(name).trim()
+        return n.isNotEmpty() && (n in appNames || n.removePrefix("ال") in appNames || appCandidates(name).any { it in APP_ALIASES.values || APP_ALIASES.containsKey(it) })
+    }
+
+    /** Words that open an order though they end like "mine" does ("شغلي"). */
+    val ORDERS = TURN_ON + TURN_OFF + setOf("وريني", "ارسلي", "رسلي", "اتصلي", "اكتبي", "امشي", "انسي", "خلي", "وطي", "علي", "سوي", "اجري", "صلي", "غني", "احكي", "لاقي")
+
     /** "اكتب" and nothing after it: what to write is still to be said. */
     fun isBareWrite(text: String): Boolean = normalize(text).trim() in setOf("اكتب", "اكتب لي", "اكتب لي هنا", "اكتب هنا", "write", "type")
 
@@ -882,6 +897,7 @@ object Commands {
             "التطبيق السابق", "ارجع للتطبيق السابق", "رجعني للتطبيق السابق", "التطبيق القبلو", "ارجع للتطبيق القبلو", "التطبيق الفات", "ارجع للتطبيق الفات",
             "افتح التطبيق السابق", "افتح التطبيق القبلو", "previous app", "last app" -> return Cmd.LastApp
         }
+        AppNotes.of(text) { isApp(it) }?.let { return it }
         Direct.of(text) { name -> appCandidates(name).any { it in APP_ALIASES.values || APP_ALIASES.containsKey(it) } }
             ?.takeIf { it !is Cmd.Page || (deviceOf(it.page.names[0]) == null && !(it.page == Direct.Page.SAVER && it.on == null)) }?.let { return it }
         mediaOf(text)?.let { return it }

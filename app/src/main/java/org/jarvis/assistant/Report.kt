@@ -19,7 +19,7 @@ object Report {
 
     /** Settings that may hold private things are never put in the report. */
     private val PRIVATE = setOf("ai_key", "stt_key", "gemini_key", "emergency_number", "ntfy_topic", "remote_topic", "remote_pin", "home_key",
-        "home_base", "prayer_lat", "prayer_lon", "secret", "aac_custom", "kb_words", "memory", "phrases",
+        "home_base", "prayer_lat", "prayer_lon", "secret", "aac_custom", "kb_words", "memory", "app_notes", "phrases",
         "habits", "habits_offered", "habits_refused", "macros", "plans", "voiceprint", "bank_phrases",
         // names of people, what the person said or takes, the TV's address and key, where they live
         "pro_people", "pro_reminders", "pro_log", "aliases", "unknown", "train_log", "dialect", "tv", "prayer_city",

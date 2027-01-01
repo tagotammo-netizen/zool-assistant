@@ -722,6 +722,50 @@ class PhoneTest {
         healthy("marked words")
     }
 
+    /** Told once about an app: kept, read back, given to the model in that app and in no other, and deleted after a yes. */
+    @Test fun h7978_notesForAnApp() {
+        prefs.edit().remove("app_notes").commit()
+        val server = java.net.ServerSocket(0); val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) {
+                val c = try { server.accept() } catch (_: Exception) { break }
+                try {
+                    c.soTimeout = 700; val got = java.io.ByteArrayOutputStream(); val b = ByteArray(8192)
+                    try { while (true) { val n = c.getInputStream().read(b); if (n < 0) break; got.write(b, 0, n) } } catch (_: java.net.SocketTimeoutException) {}
+                    asked.add(got.toString("UTF-8"))
+                    val answer = """{"candidates":[{"content":{"parts":[{"text":"{\"action\":\"done\",\"text\":\"خلصت\"}"}]},"finishReason":"STOP"}]}""".toByteArray()
+                    c.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(answer); flush() }
+                } catch (_: Exception) {} finally { c.close() }
+            }
+        }
+        JarvisService.testServer = server.localPort; JarvisService.testChat = server.localPort
+        prefs.edit().putString("gemini_key", "AIzaSyTestTestTestTestTestTestTestTestT").putBoolean("ai_gemini", true).putBoolean("ai_screen", true).putBoolean("agent_on", true).commit()
+        try {
+            say("افتح الإعدادات", 3_500)
+            assertTrue("${say("تذكر هنا إن الخيار المهم هو الشبكة")}", history().any { "يعني" in it })
+            assertTrue("${say("تذكر هنا كلمة السر أسد")}", history().any { "ما بحفظها" in it })
+            assertTrue("${say("ملاحظاتي")}", history().any { "الشبكة" in it && "أسد" !in it })
+            asked.clear(); say("نفذ اختار الخيار المهم", 500); wait("The model was not asked", 15_000) { asked.size > 0 }
+            assertTrue("the note did not go with it", "الخيار المهم هو الشبكة" in asked.toList().first()); wait("not finished", 10_000) { history().any { "خلصت" in it } }
+            say("الرئيسية", 2_000); asked.clear(); say("نفذ اختار الخيار المهم", 500); wait("The model was not asked", 15_000) { asked.size > 0 }
+            assertFalse("the note went out from another screen", "هو الشبكة" in asked.toList().first()); wait("not finished", 10_000) { history().any { "خلصت" in it } }
+            say("افتح الإعدادات", 3_000)
+            // a nickname finds the person in the phone's own contacts, with the letter stuck to it; nothing is sent without a yes
+            sh("content insert --uri content://com.android.contacts/raw_contacts --bind account_type:s:zol --bind account_name:s:zol")
+            val id = Regex("_id=(\\d+)").findAll(sh("content query --uri content://com.android.contacts/raw_contacts --projection _id")).last().groupValues[1]
+            sh("content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$id --bind mimetype:s:vnd.android.cursor.item/name --bind data1:s:Othmanzol")
+            sh("content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$id --bind mimetype:s:vnd.android.cursor.item/phone_v2 --bind data1:s:0912000111")
+            SystemClock.sleep(1_000)
+            say("تذكر هنا أخوي هو Othmanzol")
+            assertTrue("${say("ارسل رسالة لأخوي تقول وصلت")}", history().any { "Othmanzol" in it && "نعم أو لا" in it }); say("لا")
+            say("امسح آخر ملاحظة"); say("امسح آخر ملاحظة"); assertEquals("", prefs.getString("app_notes", ""))
+        } finally {
+            server.close(); JarvisService.testServer = null; JarvisService.testChat = null
+            prefs.edit().remove("gemini_key").remove("ai_gemini").remove("ai_screen").remove("app_notes").commit()
+        }
+        healthy("notes")
+    }
+
     /** The look: pictures for the eye of whoever builds it. */
     @Test fun h798_theLook() {
         open(MainActivity::class.java)

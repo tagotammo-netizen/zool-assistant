@@ -1241,7 +1241,7 @@ class MainActivity : AppCompatActivity() {
 
     private val settingKeys = listOf("dialect", "phrases", "scenes", "home_base", "home_key", "home_devices", "wa_cc",
         "emergency_number", "ntfy_topic", "tones", "read_notifs", "home_alerts", "eco_low", "eco_screen", "secret_on",
-        "secret", "mode", "bubble", "ai_url", "ai_model", "ai_screen", "agent_on", "memory", "aliases",
+        "secret", "mode", "bubble", "ai_url", "ai_model", "ai_screen", "agent_on", "memory", "aliases", "app_notes",
         "pro_on", "pro_reminders", "pro_people", "pro_care", "pro_morning", "pro_battery", "pro_bedtime",
         "head_speed", "head_dwell", "head_dwell_on", "head_blink", "head_invert", "head_smile", "head_dock", "wake_word",
         "reply_style", "prayer_alert", "prayer_before", "prayer_city", "prayer_lat", "prayer_lon",
